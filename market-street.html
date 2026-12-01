@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Market Street 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@700;900&display=swap" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #9fbfe3;
+    }
+    #space {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    #space.dragging { cursor: grabbing; }
+    #fade { position: fixed; inset: 0; background: #000; opacity: 1; pointer-events: none; transition: opacity .6s; }
+    .walk-btn {
+      position: fixed;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      z-index: 5;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 16px 10px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(20, 28, 40, 0.35);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: #fff;
+      font: 600 15px/1 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      cursor: pointer;
+      transition: opacity .4s, background .2s, transform .15s;
+    }
+    .walk-btn:hover { background: rgba(20, 28, 40, 0.5); }
+    .walk-btn:active { transform: scale(0.96); }
+    .walk-btn:focus-visible { outline: 2px solid #ffe08a; outline-offset: 2px; }
+    .walk-btn svg { width: 20px; height: 20px; flex: none; }
+    .walk-btn.hide { opacity: 0; pointer-events: none; }
+    body.idle { cursor: none; }
+  </style>
+</head>
+<body>
+  <canvas id="space"></canvas>
+  <div id="fade"></div>
+  <button class="walk-btn" id="walkBtn" type="button" aria-label="걷기 멈춤">
+    <svg id="walkIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    <span id="walkLabel">멈춤</span>
+  </button>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // ---------- Settings ----------
+    const W = 6.4;            // alley width (m)
+    const LENGTH = 120;       // how far the market runs
+    const WALK = 1.25;        // walking speed (m/s)
+    const EYE = 1.62;         // eye height (m)
+    const SEED = 7;           // change for a different street
+
+    const FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+
+    // seeded random so the street is the same every visit
+    let seed = SEED * 9973 + 1;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+
+    async function main() {
+      // wait (briefly) for the Korean web font so the signs draw with it
+      try {
+        await Promise.race([document.fonts.load(`900 80px "Noto Sans KR"`, "가나다"), new Promise((r) => setTimeout(r, 2500))]);
+      } catch (e) { /* fall back to system fonts */ }
+
+      const canvas = document.getElementById("space");
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.Fog(0xc4d3e3, 45, 230);
+      const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.05, 1500);
+      camera.rotation.order = "YXZ";
+
+      // ---------- helpers ----------
+      function canvasTex(w, h, draw, repeat) {
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        draw(c.getContext("2d"), w, h);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = maxAniso;
+        if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+        return t;
+      }
+      const glowTex = canvasTex(64, 64, (g) => {
+        const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grd.addColorStop(0, "rgba(255,255,255,1)");
+        grd.addColorStop(0.25, "rgba(255,240,200,0.55)");
+        grd.addColorStop(1, "rgba(255,220,160,0)");
+        g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+      });
+      // fit one or more lines of text into a box
+      function drawText(g, lines, cx, cy, maxW, maxH, color, weight = 900) {
+        const n = lines.length;
+        let size = maxH / n;
+        g.font = `${weight} ${size}px ${FONT}`;
+        const widest = Math.max(...lines.map((l) => g.measureText(l).width));
+        if (widest > maxW) size *= maxW / widest;
+        g.font = `${weight} ${size}px ${FONT}`;
+        g.fillStyle = color;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        lines.forEach((l, i) => g.fillText(l, cx, cy + (i - (n - 1) / 2) * size * 1.08));
+      }
+
+      // ---------- sky ----------
+      scene.add(new THREE.Mesh(
+        new THREE.SphereGeometry(900, 32, 16),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide, depthWrite: false, fog: false,
+          vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+          fragmentShader: `varying vec3 vP;
+            void main(){
+              float h = clamp(vP.y, -0.1, 1.0);
+              vec3 top = vec3(0.36, 0.56, 0.84), mid = vec3(0.62, 0.76, 0.91), low = vec3(0.86, 0.89, 0.92), warm = vec3(0.98, 0.86, 0.72);
+              vec3 c = mix(low, mid, smoothstep(0.0, 0.25, h));
+              c = mix(c, top, smoothstep(0.25, 0.8, h));
+              c = mix(c, warm, (1.0 - smoothstep(0.0, 0.12, h)) * 0.35);
+              gl_FragColor = vec4(c, 1.0);
+            }`,
+        })
+      ));
+
+      // ---------- light ----------
+      scene.add(new THREE.HemisphereLight(0xcfe0f5, 0x6d5a45, 1.15));
+      const sun = new THREE.DirectionalLight(0xffe2bf, 1.1);
+      sun.position.set(-30, 40, -60);
+      scene.add(sun);
+      const fill = new THREE.DirectionalLight(0xbfd4ff, 0.35);
+      fill.position.set(20, 15, 40);
+      scene.add(fill);
+
+      // ---------- paving: grey, white and sage bricks ----------
+      const paveTex = canvasTex(512, 512, (g) => {
+        const cols = ["#9da4a0", "#b9bdb8", "#cfcec7", "#dcdad2", "#8a9690", "#7a8882", "#a9afa9"];
+        const bw = 64, bh = 32;
+        g.fillStyle = "#6a716d"; g.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += bh) for (let x = 0; x < 512; x += bw) {
+          g.fillStyle = pick(cols);
+          g.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+          g.fillStyle = "rgba(255,255,255,0.06)"; g.fillRect(x + 2, y + 2, bw - 4, 4);
+        }
+      }, [W / 1.6, (LENGTH + 60) / 1.6]);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, LENGTH + 60), new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.85 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(0, 0, -LENGTH / 2 + 10);
+      scene.add(ground);
+
+      // warm pools of shop light on the paving
+      const poolTex = canvasTex(64, 64, (g) => {
+        const grd = g.createLinearGradient(0, 0, 64, 0);
+        grd.addColorStop(0, "rgba(255,205,140,0.32)");
+        grd.addColorStop(1, "rgba(255,200,120,0)");
+        g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+      });
+
+      // ---------- shop fronts and buildings ----------
+      const SIGNS_L = ["떡 방앗간", "칼국수 국수", "옛날 통닭", "해물파전", "손칼국수", "떡볶이 순대", "어묵", "씨앗호떡", "녹두빈대떡", "분식"];
+      const SIGNS_R = ["건강원", "건어물 상회", "반건조 오징어", "쥐포 전문", "부산 건어물", "손두부", "꼬마김밥", "생선구이", "젓갈", "닭강정"];
+      const VERT = ["칼국수", "국수", "통닭", "분식", "어묵", "호떡", "튀김", "식혜"];
+      const BOARD = ["부산 명물", "시장 먹거리", "건어물 전문", "전통 시장", "할매 국수"];
+
+      function facadeTex(style, wM, hM) {
+        const pxPerM = 40;
+        return canvasTex(Math.round(wM * pxPerM), Math.round(hM * pxPerM), (g, w, h) => {
+          const base = { white: "#e9e7e1", beige: "#ddd3c2", brick: "#a2443a", red: "#b8322d", grey: "#c9c9c4" }[style];
+          g.fillStyle = base; g.fillRect(0, 0, w, h);
+          if (style === "brick") { // brick courses
+            for (let y = 0; y < h; y += 6) for (let x = (y / 6) % 2 ? -8 : 0; x < w; x += 16) {
+              g.fillStyle = `hsl(${4 + rnd() * 8}, ${45 + rnd() * 15}%, ${30 + rnd() * 12}%)`;
+              g.fillRect(x + 1, y + 1, 14, 4);
+            }
+          } else { // stained plaster
+            for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(0,0,0,${rnd() * 0.04})`; g.fillRect(rnd() * w, rnd() * h, rnd() * 60, rnd() * 80); }
+          }
+          // floors above the shop: windows
+          const floorH = 3.1 * pxPerM, shopH = 3.6 * pxPerM;
+          for (let fy = h - shopH - floorH; fy > 10; fy -= floorH) {
+            const n = Math.max(1, Math.floor(w / (2.2 * pxPerM)));
+            for (let i = 0; i < n; i++) {
+              const ww = 1.2 * pxPerM, wh = 1.5 * pxPerM;
+              const x = (w / n) * (i + 0.5) - ww / 2, y = fy + floorH * 0.25;
+              g.fillStyle = "#3a4048"; g.fillRect(x - 3, y - 3, ww + 6, wh + 6);
+              const lit = rnd() < 0.18;
+              const glass = g.createLinearGradient(x, y, x + ww, y + wh);
+              glass.addColorStop(0, lit ? "#f5d9a0" : "#7f97ad"); glass.addColorStop(1, lit ? "#d9a45f" : "#40546a");
+              g.fillStyle = glass; g.fillRect(x, y, ww, wh);
+              g.fillStyle = "#3a4048"; g.fillRect(x + ww / 2 - 1, y, 2, wh);
+              if (style === "white" && rnd() < 0.6) { // window bars
+                g.fillStyle = "rgba(60,60,60,0.85)";
+                for (let bx = x + 6; bx < x + ww; bx += 7) g.fillRect(bx, y, 1.5, wh);
+              }
+            }
+          }
+          if (rnd() < 0.6) { g.fillStyle = "#a9aeb3"; g.fillRect(w * (0.1 + rnd() * 0.8), 0, 5, h - shopH); } // drain pipe
+          g.fillStyle = "#2a2a2c"; g.fillRect(0, h - shopH, w, shopH); // shop level behind the fronts
+        });
+      }
+
+      // a shop seen through its open front: lit ceiling, shelves of goods, menu boards, a counter
+      function interiorTex(wM) {
+        return canvasTex(Math.round(wM * 70), 224, (g, w, h) => {
+          const wall = g.createLinearGradient(0, 0, 0, h);
+          wall.addColorStop(0, "#5b4a3a"); wall.addColorStop(0.35, "#c9a77c"); wall.addColorStop(1, "#6e5440");
+          g.fillStyle = wall; g.fillRect(0, 0, w, h);
+          g.fillStyle = "#2c2520"; g.fillRect(0, 0, w, 22); // ceiling
+          for (let x = 20; x < w; x += 90) { g.fillStyle = "#fffbe8"; g.fillRect(x, 10, 50, 5); } // tube lights
+          // menu boards
+          for (let x = 10 + rnd() * 40; x < w - 70; x += 120 + rnd() * 80) {
+            g.fillStyle = pick(["#fff7e0", "#ffe9a8", "#ffffff"]); g.fillRect(x, 30, 64, 34);
+            g.fillStyle = "#b22b1e"; g.fillRect(x + 5, 35, 54, 6);
+            g.fillStyle = "#555"; for (let k = 0; k < 3; k++) g.fillRect(x + 5, 45 + k * 6, 30 + rnd() * 20, 2);
+          }
+          // shelves with goods
+          for (const y of [86, 122, 158]) {
+            g.fillStyle = "#3b2f26"; g.fillRect(0, y + 22, w, 4);
+            for (let x = 4; x < w - 10; x += 9 + rnd() * 6) {
+              g.fillStyle = pick(["#c8743a", "#e0b25a", "#a8532a", "#f0dfb8", "#7a8f5a", "#d94f3a", "#efe7d6"]);
+              const ph = 10 + rnd() * 12;
+              g.fillRect(x, y + 22 - ph, 6 + rnd() * 5, ph);
+            }
+          }
+          g.fillStyle = "#4a3a2e"; g.fillRect(0, h - 36, w, 36); // counter
+          g.fillStyle = "rgba(255,255,255,0.18)"; g.fillRect(0, h - 36, w, 3);
+        });
+      }
+
+      const greenSign = (text) => canvasTex(256, 256, (g) => {
+        g.fillStyle = "#f4f4ee"; g.beginPath(); g.arc(128, 128, 126, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#1f6b45"; g.beginPath(); g.arc(128, 128, 114, 0, Math.PI * 2); g.fill();
+        const words = text.split(" ");
+        drawText(g, words.length > 1 ? words : [text], 128, 132, 190, words.length > 1 ? 120 : 80, "#ffffff");
+      });
+      const vertSign = (text) => canvasTex(96, 384, (g, w, h) => {
+        g.fillStyle = "#ffd21f"; g.fillRect(0, 0, w, h);
+        g.strokeStyle = "#e0461a"; g.lineWidth = 6; g.strokeRect(5, 5, w - 10, h - 10);
+        const chars = [...text];
+        drawText(g, chars, w / 2, h / 2, 70, Math.min(330, chars.length * 80), "#c0261b");
+      });
+      const boardSign = (text) => canvasTex(512, 96, (g, w, h) => {
+        g.fillStyle = "#1d6a47"; g.fillRect(0, 0, w, h);
+        g.fillStyle = "#e9efe9"; g.fillRect(0, h - 8, w, 8);
+        drawText(g, [text], w / 2, h / 2 - 2, w * 0.85, 66, "#ffffff");
+      });
+      const foodTex = canvasTex(256, 128, (g, w, h) => {
+        g.fillStyle = "#e9dfcf"; g.fillRect(0, 0, w, h);
+        for (let i = 0; i < 180; i++) {
+          g.strokeStyle = pick(["#d9822b", "#c76a1c", "#e8a64b", "#a8551b", "#f0c070"]);
+          g.lineWidth = 2 + rnd() * 3;
+          const x = rnd() * w, y = rnd() * h;
+          g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + rnd() * 20 - 10, y + rnd() * 20 - 10, x + rnd() * 24 - 12, y + rnd() * 24 - 12); g.stroke();
+        }
+        g.strokeStyle = "rgba(90,90,90,0.6)"; g.lineWidth = 3;
+        for (let x = 0; x < w; x += 64) g.strokeRect(x + 2, 2, 60, h - 4); // trays
+      });
+
+      const shutterTex = canvasTex(128, 128, (g, w, h) => {
+        g.fillStyle = "#9ea4a8"; g.fillRect(0, 0, w, h);
+        for (let y = 0; y < h; y += 6) { g.fillStyle = "#7d8387"; g.fillRect(0, y, w, 2); g.fillStyle = "#b9bec1"; g.fillRect(0, y + 2, w, 1); }
+      });
+      const pillarMat = new THREE.MeshStandardMaterial({ color: 0xcfcbc2, roughness: 0.8 });
+      const awningMat = [new THREE.MeshStandardMaterial({ color: 0x23634a, roughness: 0.7 }), new THREE.MeshStandardMaterial({ color: 0x2c7356, roughness: 0.7 })];
+      const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.5, metalness: 0.6 });
+      const steel = new THREE.MeshStandardMaterial({ color: 0xaab2b8, roughness: 0.35, metalness: 0.8 });
+      const counterMat = new THREE.MeshStandardMaterial({ color: 0xc3cacd, roughness: 0.35, metalness: 0.35 });
+      const foodMat = new THREE.MeshStandardMaterial({ map: foodTex, roughness: 0.6, emissive: 0xffffff, emissiveMap: foodTex, emissiveIntensity: 0.45 });
+      const bulbGlow = [];
+
+      function addShop(side, zEnd, w, signs) {
+        const xWall = side * W / 2;
+        const zMid = zEnd - w / 2;
+        // lit interior, or now and then a closed shutter
+        const shut = rnd() < 0.14;
+        const inside = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.3, 3.2), shut
+          ? new THREE.MeshStandardMaterial({ map: shutterTex, roughness: 0.5, metalness: 0.5 })
+          : new THREE.MeshBasicMaterial({ map: interiorTex(w), toneMapped: false }));
+        if (!shut) inside.material.color.setScalar(0.85);
+        // tiled pillar between this shop and the next
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.3, 3.45, 0.42), pillarMat);
+        pillar.position.set(xWall - side * 0.12, 1.72, zEnd);
+        scene.add(pillar);
+        inside.position.set(xWall - side * 0.02, 1.6, zMid);
+        inside.rotation.y = -side * Math.PI / 2;
+        scene.add(inside);
+        // light pool on the ground
+        const pool = new THREE.Mesh(new THREE.PlaneGeometry(2.2, w), new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+        pool.rotation.x = -Math.PI / 2;
+        if (side > 0) pool.rotation.z = Math.PI;
+        pool.position.set(xWall - side * 1.1, 0.01, zMid);
+        scene.add(pool);
+        // awning sloping down into the alley, with a front valance
+        const aw = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, w - 0.1), awningMat[(rnd() * 2) | 0]);
+        aw.position.set(xWall - side * 0.62, 3.38, zMid);
+        aw.rotation.z = side * 0.22;
+        scene.add(aw);
+        const val = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.28, w - 0.1), awningMat[0]);
+        val.position.set(xWall - side * 1.28, 3.12, zMid);
+        scene.add(val);
+        // hanging lamps under the awning
+        for (let k = 0; k < Math.max(1, Math.floor(w / 2.2)); k++) {
+          const z = zEnd - (k + 0.5) * (w / Math.max(1, Math.floor(w / 2.2)));
+          const shade = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.2, 16, 1, true), steel);
+          shade.position.set(xWall - side * 0.9, 2.75, z);
+          scene.add(shade);
+          bulbGlow.push(new THREE.Vector3(xWall - side * 0.9, 2.66, z), 1.4);
+        }
+        // food counter
+        if (!shut && rnd() < 0.75) {
+          const cw = w * (0.5 + rnd() * 0.35);
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.92, cw), counterMat);
+          counter.position.set(xWall - side * 0.55, 0.46, zMid);
+          scene.add(counter);
+          const tray = new THREE.Mesh(new THREE.PlaneGeometry(0.8, cw - 0.05), foodMat);
+          tray.rotation.x = -Math.PI / 2;
+          tray.rotation.z = side * 0.0;
+          tray.position.set(xWall - side * 0.55, 0.93, zMid);
+          tray.rotation.y = 0;
+          scene.add(tray);
+        }
+        // round green sign hanging out over the alley, readable both ways
+        if (rnd() < 0.75) {
+          const tex = greenSign(pick(signs));
+          const disc = new THREE.Group();
+          disc.add(new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.12, 40), new THREE.MeshStandardMaterial({ color: 0xf4f4ee, roughness: 0.4 })));
+          disc.children[0].rotation.x = Math.PI / 2;
+          const faceMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35 });
+          const f1 = new THREE.Mesh(new THREE.CircleGeometry(0.56, 40), faceMat); f1.position.z = 0.061;
+          const f2 = new THREE.Mesh(new THREE.CircleGeometry(0.56, 40), faceMat); f2.position.z = -0.061; f2.rotation.y = Math.PI;
+          disc.add(f1, f2);
+          disc.position.set(xWall - side * 0.95, 4.05, zEnd - 0.4);
+          scene.add(disc);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.04), darkMetal);
+          arm.position.set(xWall - side * 0.2, 4.62, zEnd - 0.4);
+          scene.add(arm);
+        }
+        // tall yellow lit sign standing at the shop edge
+        if (rnd() < 0.45) {
+          const tex = vertSign(pick(VERT));
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.9, 0.12), [
+            darkMetal, darkMetal, darkMetal, darkMetal,
+            new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
+          ]);
+          box.position.set(xWall - side * 1.05, 1.6, zEnd - 0.15);
+          scene.add(box);
+        }
+        // big board on the facade above the awning
+        if (rnd() < 0.45) {
+          const board = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w - 0.4, 5), 0.9), new THREE.MeshStandardMaterial({ map: boardSign(pick(BOARD)), roughness: 0.6, emissive: 0x0c2a1c }));
+          board.position.set(xWall - side * 0.03, 4.25, zMid);
+          board.rotation.y = -side * Math.PI / 2;
+          scene.add(board);
+        }
+      }
+
+      function buildSide(side) {
+        let z = 8;
+        while (z > -LENGTH) {
+          const w = 4.5 + rnd() * 4.5, h = 8 + rnd() * 9, d = 10;
+          const style = side < 0 ? pick(["white", "white", "beige", "grey"]) : pick(["brick", "brick", "red", "white"]);
+          const face = new THREE.MeshStandardMaterial({ map: facadeTex(style, w, h), roughness: 0.9 });
+          const plain = new THREE.MeshStandardMaterial({ color: style === "brick" || style === "red" ? 0x8d3b33 : 0xd8d6cf, roughness: 0.9 });
+          const mats = [plain, plain, plain, plain, plain, plain];
+          mats[side < 0 ? 0 : 1] = face; // the face that looks into the alley
+          const b = new THREE.Mesh(new THREE.BoxGeometry(d, h, w), mats);
+          b.position.set(side * (W / 2 + d / 2), h / 2, z - w / 2);
+          scene.add(b);
+          // rooftop clutter: water tanks, railings
+          if (rnd() < 0.5) {
+            const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.2, 16), new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.6 }));
+            tank.position.set(side * (W / 2 + 1.5 + rnd() * 3), h + 0.6, z - w * rnd());
+            scene.add(tank);
+          }
+          addShop(side, z, w, side < 0 ? SIGNS_L : SIGNS_R);
+          z -= w + 0.04;
+        }
+      }
+      buildSide(-1);
+      buildSide(1);
+
+      // ---------- string lights crossing the alley ----------
+      const bulbPos = [];
+      const wirePts = [];
+      const span = (a, b, sag) => {
+        const n = Math.ceil(a.distanceTo(b) / 0.85);
+        let prev = null;
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          const p = new THREE.Vector3().lerpVectors(a, b, t);
+          p.y -= sag * 4 * t * (1 - t);
+          if (prev) wirePts.push(prev, p);
+          if (i > 0 && i < n) bulbPos.push(p.clone().add(new THREE.Vector3(0, -0.14, 0)));
+          prev = p;
+        }
+      };
+      for (let z = 6; z > -LENGTH; z -= 3.2) {
+        const hA = 6.8 + rnd() * 1.6, hB = 6.8 + rnd() * 1.6;
+        span(new THREE.Vector3(-W / 2 + 0.1, hA, z), new THREE.Vector3(W / 2 - 0.1, hB, z - 3.2), 0.7 + rnd() * 0.4);
+        span(new THREE.Vector3(W / 2 - 0.1, hB + 0.3, z), new THREE.Vector3(-W / 2 + 0.1, hA + 0.2, z - 3.2), 0.7 + rnd() * 0.4);
+      }
+      scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wirePts), new THREE.LineBasicMaterial({ color: 0x1c1c1c })));
+      const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff1c9, toneMapped: false }), bulbPos.length);
+      const m4 = new THREE.Matrix4();
+      bulbPos.forEach((p, i) => bulbs.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z)));
+      scene.add(bulbs);
+      bulbPos.forEach((p) => bulbGlow.push(p, 0.7));
+
+      // one Points cloud for every glow (string bulbs + shop lamps)
+      {
+        const pos = [], size = [];
+        for (let i = 0; i < bulbGlow.length; i += 2) { pos.push(bulbGlow[i].x, bulbGlow[i].y, bulbGlow[i].z); size.push(bulbGlow[i + 1]); }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute("aSize", new THREE.Float32BufferAttribute(size, 1));
+        scene.add(new THREE.Points(g, new THREE.ShaderMaterial({
+          uniforms: { uTex: { value: glowTex }, uScale: { value: window.innerHeight * renderer.getPixelRatio() } },
+          vertexShader: `attribute float aSize; uniform float uScale;
+            void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = min(aSize * uScale / -mv.z, 220.0); gl_Position = projectionMatrix * mv; }`,
+          fragmentShader: `uniform sampler2D uTex; void main(){ vec4 t = texture2D(uTex, gl_PointCoord); gl_FragColor = vec4(vec3(1.0, 0.9, 0.7) * t.a * 0.55, 1.0); }`,
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        })));
+      }
+
+      // ---------- utility poles and overhead cables ----------
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x8c8f8c, roughness: 0.8 });
+      const cablePts = [];
+      const poles = [];
+      for (let z = -18; z > -LENGTH; z -= 34) {
+        const x = W / 2 - 0.35;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 12, 12), poleMat);
+        pole.position.set(x, 6, z);
+        scene.add(pole);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.12), darkMetal);
+        arm.position.set(x - 0.6, 10.8, z);
+        scene.add(arm);
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.8, 12), new THREE.MeshStandardMaterial({ color: 0x9da3a5, roughness: 0.5, metalness: 0.4 }));
+        tr.position.set(x - 0.35, 9.6, z);
+        scene.add(tr);
+        poles.push(new THREE.Vector3(x - 0.6, 10.8, z));
+      }
+      for (let i = 0; i < poles.length - 1; i++) for (const dx of [-0.8, -0.3, 0.2, 0.6]) {
+        const a = poles[i].clone().add(new THREE.Vector3(dx, 0, 0)), b = poles[i + 1].clone().add(new THREE.Vector3(dx, 0, 0));
+        const n = 24;
+        for (let k = 0; k < n; k++) {
+          const t0 = k / n, t1 = (k + 1) / n;
+          const p0 = new THREE.Vector3().lerpVectors(a, b, t0); p0.y -= 1.4 * 4 * t0 * (1 - t0);
+          const p1 = new THREE.Vector3().lerpVectors(a, b, t1); p1.y -= 1.4 * 4 * t1 * (1 - t1);
+          cablePts.push(p0, p1);
+        }
+      }
+      // a few cables dropping to the buildings
+      poles.forEach((p) => { for (let k = 0; k < 3; k++) cablePts.push(p.clone(), new THREE.Vector3(-W / 2, 7 + rnd() * 3, p.z - 2 - rnd() * 8)); });
+      scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cablePts), new THREE.LineBasicMaterial({ color: 0x222222 })));
+
+      // ---------- apartment towers at the far end ----------
+      const aptTex = canvasTex(128, 512, (g, w, h) => {
+        g.fillStyle = "#e3e1dc"; g.fillRect(0, 0, w, h);
+        for (let y = 6; y < h; y += 14) for (let x = 6; x < w; x += 20) { g.fillStyle = rnd() < 0.15 ? "#f2d79c" : "#8a9cb0"; g.fillRect(x, y, 13, 8); }
+        g.fillStyle = "#c9c6bf"; for (let y = 0; y < h; y += 14) g.fillRect(0, y, w, 2);
+      });
+      for (let i = 0; i < 9; i++) {
+        const h = 45 + rnd() * 45, w = 14 + rnd() * 10;
+        const t = new THREE.Mesh(new THREE.BoxGeometry(w, h, 12), new THREE.MeshStandardMaterial({ map: aptTex, roughness: 0.9 }));
+        t.position.set(-60 + i * 15 + rnd() * 6, h / 2, -LENGTH - 40 - rnd() * 60);
+        scene.add(t);
+      }
+
+      // ---------- controls: auto walk, swipe to look, pause button ----------
+      const fadeEl = document.getElementById("fade");
+      const params = new URLSearchParams(location.search);
+      let dist = Number(params.get("t")) * WALK || 0; // ?t=20 starts 20 seconds in
+      let walking = true;
+      const START_Z = 5, END_Z = -LENGTH + 12;
+      const user = { yaw: 0, pitch: 0, vyaw: 0, vpitch: 0, reset: false };
+      const pointers = new Map();
+      const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+      canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); user.vyaw = user.vpitch = 0; user.reset = false; canvas.classList.add("dragging"); });
+      canvas.addEventListener("pointermove", (e) => {
+        const p = pointers.get(e.pointerId);
+        if (!p) return;
+        const k = 2.2 / Math.max(innerHeight, 320);
+        user.vyaw = (e.clientX - p.x) * k; user.vpitch = (e.clientY - p.y) * k;
+        user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.9, 1.1);
+        p.x = e.clientX; p.y = e.clientY;
+      });
+      const release = (e) => { pointers.delete(e.pointerId); if (!pointers.size) canvas.classList.remove("dragging"); };
+      canvas.addEventListener("pointerup", release);
+      canvas.addEventListener("pointercancel", release);
+      canvas.addEventListener("dblclick", () => (user.reset = true));
+      let lastTap = 0;
+      canvas.addEventListener("touchend", () => { const now = performance.now(); if (now - lastTap < 300) user.reset = true; lastTap = now; });
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); dist = clamp(dist - e.deltaY * 0.01, 0, START_Z - END_Z); }, { passive: false });
+
+      const walkBtn = document.getElementById("walkBtn"), walkLabel = document.getElementById("walkLabel"), walkIcon = document.getElementById("walkIcon");
+      function setWalking(v) {
+        walking = v;
+        walkLabel.textContent = v ? "멈춤" : "걷기";
+        walkBtn.setAttribute("aria-label", v ? "걷기 멈춤" : "걷기 시작");
+        walkIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      }
+      walkBtn.addEventListener("click", () => { setWalking(!walking); wake(); });
+      window.addEventListener("keydown", (e) => { if (e.code === "Space") { e.preventDefault(); setWalking(!walking); } });
+      let idleTimer;
+      function wake() {
+        walkBtn.classList.remove("hide"); document.body.classList.remove("idle");
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => { if (document.activeElement === walkBtn) walkBtn.blur(); walkBtn.classList.add("hide"); document.body.classList.add("idle"); }, 3000);
+      }
+      ["pointermove", "pointerdown", "keydown", "touchstart"].forEach((ev) => window.addEventListener(ev, wake, { passive: true }));
+      wake();
+
+      // ---------- Phone tilt (device orientation) ----------
+      // tilt.x / tilt.y are -1..1 relative to how the phone was held when it started.
+      const tilt = { x: 0, y: 0, last: -Infinity };
+      let tiltBase = null;
+      function onOrient(e) {
+        if (e.beta == null || e.gamma == null) return;
+        const angle = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+        let x = e.gamma, y = e.beta; // portrait
+        if (angle === 90) { x = e.beta; y = -e.gamma; }
+        else if (angle === -90 || angle === 270) { x = -e.beta; y = e.gamma; }
+        else if (angle === 180) { x = -e.gamma; y = -e.beta; }
+        if (!tiltBase) tiltBase = { x, y };
+        // let the resting position re-centre slowly, so a new grip becomes "level"
+        tiltBase.x += (x - tiltBase.x) * 0.004;
+        tiltBase.y += (y - tiltBase.y) * 0.004;
+        tilt.x = Math.max(-1, Math.min(1, (x - tiltBase.x) / 25));
+        tilt.y = Math.max(-1, Math.min(1, (y - tiltBase.y) / 25));
+        tilt.last = performance.now();
+      }
+      const tiltActive = () => performance.now() - tilt.last < 1000;
+      if (/[?&]debug/.test(location.search)) {
+        // add ?debug to the URL to see what the sensor is doing on a real phone
+        const box = document.createElement("pre");
+        box.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top));left:8px;z-index:10;margin:0;padding:8px 10px;border-radius:8px;font:12px/1.4 monospace;color:#9ff;background:rgba(0,0,0,.6);pointer-events:none";
+        document.body.appendChild(box);
+        let raw = "-";
+        window.addEventListener("deviceorientation", (e) => (raw = `beta ${e.beta?.toFixed(1)} gamma ${e.gamma?.toFixed(1)}`));
+        setInterval(() => {
+          box.textContent = [
+            `https: ${window.isSecureContext}`,
+            `sensor api: ${"DeviceOrientationEvent" in window}`,
+            `needs tap: ${typeof window.DeviceOrientationEvent?.requestPermission === "function"}`,
+            `reading: ${raw}`,
+            `tilt: ${tilt.x.toFixed(2)}, ${tilt.y.toFixed(2)} ${tiltActive() ? "ON" : "off"}`,
+          ].join("\n");
+        }, 200);
+      }
+      window.addEventListener("orientationchange", () => (tiltBase = null));
+      {
+        // listen right away (Android and most browsers just work);
+        // only if no reading arrives, ask for the one tap iOS needs
+        const D = window.DeviceOrientationEvent;
+        if (D) window.addEventListener("deviceorientation", onOrient);
+        const isTouch = matchMedia("(pointer: coarse)").matches;
+        if (D && typeof D.requestPermission === "function" && isTouch) {
+          setTimeout(() => {
+            if (tilt.last > -Infinity) return;
+            const hint = document.createElement("div");
+            hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
+            hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
+            document.body.appendChild(hint);
+            // iOS only grants this from a finished tap (touchend / click), not pointerdown
+            const ask = () => {
+              window.removeEventListener("touchend", ask);
+              window.removeEventListener("click", ask);
+              D.requestPermission().catch(() => {}).finally(() => {
+                hint.style.opacity = "0";
+                setTimeout(() => hint.remove(), 600);
+              });
+            };
+            window.addEventListener("touchend", ask);
+            window.addEventListener("click", ask);
+          }, 1000);
+        }
+      }
+
+      window.addEventListener("resize", () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ---------- loop ----------
+      const clock = new THREE.Clock();
+      const steer = { x: 0, y: 0 };
+      let looping = false;
+      requestAnimationFrame(() => (fadeEl.style.opacity = "0"));
+      function animate() {
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const t = clock.elapsedTime;
+        if (walking) dist += WALK * dt;
+        // reached the end: fade out, walk in again from the start
+        if (START_Z - dist < END_Z && !looping) {
+          looping = true;
+          fadeEl.style.opacity = "1";
+          setTimeout(() => { dist = 0; fadeEl.style.opacity = "0"; looping = false; }, 700);
+        }
+        if (pointers.size === 0) {
+          user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.9, 1.1);
+          user.vyaw *= 0.92; user.vpitch *= 0.92;
+        }
+        if (user.reset) { user.yaw *= 0.88; user.pitch *= 0.88; if (Math.abs(user.yaw) + Math.abs(user.pitch) < 0.002) user.reset = false; }
+        const on = tiltActive();
+        steer.x += ((on ? tilt.x : 0) - steer.x) * 0.08;
+        steer.y += ((on ? tilt.y : 0) - steer.y) * 0.08;
+
+        const step = walking ? 1 : 0;
+        camera.position.set(Math.sin(t * 0.25) * 0.35, EYE + Math.sin(t * 5.2) * 0.025 * step, START_Z - dist);
+        camera.rotation.y = user.yaw + Math.sin(t * 0.18) * 0.12 - steer.x * 0.6;
+        camera.rotation.x = 0.1 + user.pitch + Math.sin(t * 0.23) * 0.03 - steer.y * 0.4;
+        camera.rotation.z = Math.sin(t * 2.6) * 0.004 * step;
+
+        renderer.render(scene, camera);
+        requestAnimationFrame(animate);
+      }
+      animate();
+    }
+    main();
+  </script>
+</body>
+</html>
