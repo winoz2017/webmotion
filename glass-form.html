@@ -633,6 +633,23 @@
       tilt.last = performance.now();
     }
     const tiltActive = () => performance.now() - tilt.last < 1000;
+    if (/[?&]debug/.test(location.search)) {
+      // add ?debug to the URL to see what the sensor is doing on a real phone
+      const box = document.createElement("pre");
+      box.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top));left:8px;z-index:10;margin:0;padding:8px 10px;border-radius:8px;font:12px/1.4 monospace;color:#9ff;background:rgba(0,0,0,.6);pointer-events:none";
+      document.body.appendChild(box);
+      let raw = "-";
+      window.addEventListener("deviceorientation", (e) => (raw = `beta ${e.beta?.toFixed(1)} gamma ${e.gamma?.toFixed(1)}`));
+      setInterval(() => {
+        box.textContent = [
+          `https: ${window.isSecureContext}`,
+          `sensor api: ${"DeviceOrientationEvent" in window}`,
+          `needs tap: ${typeof window.DeviceOrientationEvent?.requestPermission === "function"}`,
+          `reading: ${raw}`,
+          `tilt: ${tilt.x.toFixed(2)}, ${tilt.y.toFixed(2)} ${tiltActive() ? "ON" : "off"}`,
+        ].join("\n");
+      }, 200);
+    }
     window.addEventListener("orientationchange", () => (tiltBase = null));
     {
       // listen right away (Android and most browsers just work);
@@ -647,12 +664,17 @@
           hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
           hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
           document.body.appendChild(hint);
-          window.addEventListener("pointerdown", () => {
+          // iOS only grants this from a finished tap (touchend / click), not pointerdown
+          const ask = () => {
+            window.removeEventListener("touchend", ask);
+            window.removeEventListener("click", ask);
             D.requestPermission().catch(() => {}).finally(() => {
               hint.style.opacity = "0";
               setTimeout(() => hint.remove(), 600);
             });
-          }, { once: true });
+          };
+          window.addEventListener("touchend", ask);
+          window.addEventListener("click", ask);
         }, 1000);
       }
     }
