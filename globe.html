@@ -67,6 +67,26 @@
     .route .bar { grid-column: 1 / -1; height: 3px; border-radius: 3px; background: rgba(143, 216, 255, 0.15); overflow: hidden; }
     .route .bar i { display: block; height: 100%; background: linear-gradient(90deg, #5c9dff, #9fe0ff); border-radius: 3px; transition: width .6s; }
 
+    /* zoom buttons */
+    .zoom {
+      position: fixed; right: max(16px, env(safe-area-inset-right)); top: 50%; transform: translateY(-50%);
+      display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
+      border: 1px solid rgba(160, 215, 255, 0.28);
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04));
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .zoom button {
+      width: 46px; height: 46px; border: 0; background: transparent; color: var(--ink);
+      font: 500 22px/1 var(--mono); cursor: pointer; transition: background .2s;
+    }
+    .zoom button + button { border-top: 1px solid rgba(160, 215, 255, 0.18); }
+    .zoom button:hover { background: rgba(143, 216, 255, 0.14); }
+    .zoom button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -3px; }
+    .zoom button:disabled { opacity: 0.35; cursor: default; }
+    .headline, .panel { transition: opacity .4s; }
+    body.zoomed .headline, body.zoomed .panel { opacity: 0; pointer-events: none; }
+
     /* phones: globe on top, headline, then a compact glass card */
     @media (max-width: 760px) {
       .headline { top: auto; bottom: calc(max(3vh, 16px) + 196px); font-size: clamp(26px, 7.6vw, 36px); }
@@ -87,6 +107,11 @@
   <div class="bracket b"></div>
 
   <div class="headline"><span class="l1">Sent once.</span><span class="l2">Everywhere in ms.</span></div>
+
+  <div class="zoom" role="group" aria-label="확대/축소">
+    <button type="button" id="zoomIn" aria-label="확대">+</button>
+    <button type="button" id="zoomOut" aria-label="축소">−</button>
+  </div>
 
   <section class="panel" aria-label="Route latency">
     <h2>Seoul hub · latency</h2>
@@ -173,6 +198,7 @@
       float facing(vec3 worldPos){ return dot(normalize(worldPos - uCenter), normalize(cameraPosition - worldPos)); }`;
 
     // land dots
+    let dotMat;
     {
       const pos = [];
       for (let lat = -84; lat <= 84; lat += DOT_STEP) {
@@ -202,6 +228,7 @@
           }`,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       });
+      dotMat = m;
       const dots = new THREE.Points(g, m);
       dots.renderOrder = 3;
       spin.add(dots);
@@ -369,32 +396,56 @@
       const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       const dist = wide ? 3.9 : Math.max(3.9, 1 / (0.82 * halfH * camera.aspect));
       globe.position.set(wide ? 0.74 : 0, wide ? -0.05 : halfH * dist * 0.28, 0);
-      camera.position.set(0, 0, dist);
-      camera.lookAt(0, 0, 0);
+      baseDist = dist;
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
       center.copy(globe.position);
     }
+    let baseDist = 3.9;
     layout();
     addEventListener("resize", layout);
 
     // ---------- drag to spin (with inertia), otherwise auto rotation ----------
     const view = { yaw: -2.2, pitch: 0, vyaw: 0, vpitch: 0 }; // start facing East Asia (centre longitude = -yaw)
     const pointers = new Map();
-    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add("dragging"); });
+    // ---------- zoom: pinch, wheel, double-tap, +/- buttons ----------
+    const zoom = { value: 1, target: 1, min: 0.7 };
+    const maxZoom = () => baseDist / 1.72; // close enough to read the coastlines, still clear of the glass shell
+    const setZoom = (z) => { zoom.target = Math.min(maxZoom(), Math.max(zoom.min, z)); };
+    let pinch = 0;
+    const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(zoom.target * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    canvas.addEventListener("dblclick", () => setZoom(zoom.target > 1.4 ? 1 : 2.4));
+    let lastTap = 0;
+    canvas.addEventListener("touchend", (e) => { if (e.touches.length) return; const now = performance.now(); if (now - lastTap < 300) setZoom(zoom.target > 1.4 ? 1 : 2.4); lastTap = now; });
+    document.getElementById("zoomIn").addEventListener("click", () => setZoom(zoom.target * 1.5));
+    document.getElementById("zoomOut").addEventListener("click", () => setZoom(zoom.target / 1.5));
+
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add("dragging");
+      if (pointers.size === 2) { pinch = span(); view.vyaw = view.vpitch = 0; }
+    });
     canvas.addEventListener("pointermove", (e) => {
       const p = pointers.get(e.pointerId); if (!p) return;
-      const k = 3 / Math.max(innerHeight, 320);
+      if (pointers.size >= 2) { // pinch: zoom only
+        p.x = e.clientX; p.y = e.clientY;
+        const d = span();
+        if (pinch > 0) { setZoom(zoom.target * (d / pinch)); zoom.value = zoom.target; }
+        pinch = d;
+        return;
+      }
+      const k = 3 / Math.max(innerHeight, 320) / Math.max(1, zoom.value); // finer turning when close
       view.vyaw = (e.clientX - p.x) * k; view.vpitch = (e.clientY - p.y) * k;
       view.yaw += view.vyaw; view.pitch = Math.max(-0.9, Math.min(0.9, view.pitch + view.vpitch));
       p.x = e.clientX; p.y = e.clientY;
     });
-    const release = (e) => { pointers.delete(e.pointerId); if (!pointers.size) canvas.classList.remove("dragging"); };
+    const release = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; if (!pointers.size) canvas.classList.remove("dragging"); };
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
 
     // ---------- loop ----------
     const timerEl = document.getElementById("timer");
+    const zoomInBtn = document.getElementById("zoomIn"), zoomOutBtn = document.getElementById("zoomOut");
     const clock = new THREE.Clock();
     const params = new URLSearchParams(location.search);
     const T0 = Number(params.get("t")) || 0;
@@ -408,6 +459,17 @@
         view.yaw += SPIN * dt;      // the earth turns west to east
         view.pitch *= 0.995;        // drift back to the resting tilt
       }
+      // zoom: move in, and bring the globe to the middle of the screen as it grows
+      zoom.value += (zoom.target - zoom.value) * 0.12;
+      const f = Math.min(1, Math.max(0, (zoom.value - 1) / 1.1));
+      const ease = f * f * (3 - 2 * f);
+      camera.position.set(globe.position.x * ease, globe.position.y * ease, baseDist / zoom.value);
+      camera.lookAt(camera.position.x, camera.position.y, 0);
+      dotMat.uniforms.uSize.value = 2.0 * Math.min(2.4, Math.sqrt(Math.max(1, zoom.value)));
+      document.body.classList.toggle("zoomed", zoom.value > 1.25);
+      zoomInBtn.disabled = zoom.target >= maxZoom() - 0.01;
+      zoomOutBtn.disabled = zoom.target <= zoom.min + 0.01;
+
       globe.rotation.set(TILT + view.pitch, 0, -0.18);
       spin.rotation.y = view.yaw;
       globe.updateMatrixWorld();
