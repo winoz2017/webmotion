@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Comet Orbit</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000;
+    }
+    #space {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="space"></canvas>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // ---------- Settings ----------
+    const A = 190;              // orbit semi-major axis
+    const ECC = 0.78;           // eccentricity (0 = circle, close to 1 = long thin ellipse)
+    const PERIOD = 6.5;         // seconds per lap
+    const LAPS = 2.5;           // laps before the comet breaks away
+    const ESCAPE_TIME = 3.2;    // seconds from leaving the orbit to passing the camera
+    const GAP = 1.6;            // dark pause before the next comet arrives
+    const MAX_PARTICLES = 14000;
+
+    const canvas = document.getElementById("space");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 1);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 6000);
+    const CAM_HOME = new THREE.Vector3(); // set once the orbit is known
+
+    function dotTexture() {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d");
+      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, "rgba(255,255,255,1)");
+      grd.addColorStop(0.18, "rgba(255,255,255,0.85)");
+      grd.addColorStop(0.45, "rgba(255,255,255,0.2)");
+      grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }
+    const dotTex = dotTexture();
+
+    // ---------- Sparse background stars: keep the sky black ----------
+    let bgStars;
+    {
+      const N = 900, p = new Float32Array(N * 3), s = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const v = new THREE.Vector3().randomDirection().multiplyScalar(1800 + Math.random() * 1500);
+        p.set([v.x, v.y, v.z], i * 3);
+        s[i] = Math.random() < 0.06 ? 3.2 : 1 + Math.random() * 1.3;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+      g.setAttribute("aSize", new THREE.BufferAttribute(s, 1));
+      bgStars = new THREE.Points(g, new THREE.ShaderMaterial({
+        uniforms: { uTex: { value: dotTex }, uPR: { value: renderer.getPixelRatio() }, uTime: { value: 0 } },
+        vertexShader: `
+          attribute float aSize; uniform float uPR; uniform float uTime; varying float vA;
+          void main() {
+            vA = 0.45 + 0.35 * sin(uTime * 1.3 + position.x * 0.01 + position.y * 0.013);
+            gl_PointSize = aSize * uPR * 2.0;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          uniform sampler2D uTex; varying float vA;
+          void main() { float a = texture2D(uTex, gl_PointCoord).a * vA; gl_FragColor = vec4(vec3(0.85, 0.9, 1.0) * a, a); }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      scene.add(bgStars);
+    }
+
+    // ---------- Orbit plane (tilted so the ellipse reads in 3D) ----------
+    const orbitFrame = new THREE.Object3D();
+    orbitFrame.rotation.set(-1.08, 0.25, 0.32);
+    orbitFrame.updateMatrixWorld();
+    const B = A * Math.sqrt(1 - ECC * ECC);
+    // frame the whole ellipse: aim at its centre, not at the sun on its focus
+    const CENTER = new THREE.Vector3(-A * ECC * 0.85, 0, 0).applyMatrix4(orbitFrame.matrixWorld);
+    CAM_HOME.copy(CENTER).add(new THREE.Vector3(0, 55, 370));
+
+    // sun at the focus: small and dim so the comet stays the star
+    const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xffc27a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sun.scale.set(34, 34, 1);
+    scene.add(sun);
+    const sunHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xff8a3d, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sunHalo.scale.set(150, 150, 1);
+    scene.add(sunHalo);
+
+    // faint dotted orbit guide
+    const orbitPts = [];
+    for (let i = 0; i <= 240; i++) {
+      const E = (i / 240) * Math.PI * 2;
+      orbitPts.push(new THREE.Vector3(A * (Math.cos(E) - ECC), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld));
+    }
+    const orbitLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(orbitPts),
+      new THREE.LineDashedMaterial({ color: 0x7fa8ff, dashSize: 3, gapSize: 5, transparent: true, opacity: 0.0, depthWrite: false })
+    );
+    orbitLine.computeLineDistances();
+    scene.add(orbitLine);
+
+    // Kepler motion: fast near the sun, slow far away
+    function orbitPos(M, out) {
+      let E = M;
+      for (let k = 0; k < 6; k++) E -= (E - ECC * Math.sin(E) - M) / (1 - ECC * Math.cos(E));
+      return out.set(A * (Math.cos(E) - ECC), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld);
+    }
+
+    // ---------- Comet head ----------
+    const nucleus = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const coma = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0x7fd8ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const comaOuter = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0x3d7bff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    scene.add(comaOuter, coma, nucleus);
+
+    // ---------- Tail particles: blue ion tail + warm curved dust tail ----------
+    const P = {
+      pos: new Float32Array(MAX_PARTICLES * 3),
+      vel: new Float32Array(MAX_PARTICLES * 3),
+      age: new Float32Array(MAX_PARTICLES).fill(1e9),
+      life: new Float32Array(MAX_PARTICLES).fill(1),
+      size: new Float32Array(MAX_PARTICLES),
+      col: new Float32Array(MAX_PARTICLES * 3),
+      alpha: new Float32Array(MAX_PARTICLES),
+      next: 0,
+    };
+    const tailGeo = new THREE.BufferGeometry();
+    tailGeo.setAttribute("position", new THREE.BufferAttribute(P.pos, 3));
+    tailGeo.setAttribute("color", new THREE.BufferAttribute(P.col, 3));
+    tailGeo.setAttribute("aSize", new THREE.BufferAttribute(P.size, 1));
+    tailGeo.setAttribute("aAlpha", new THREE.BufferAttribute(P.alpha, 1));
+    const tailMat = new THREE.ShaderMaterial({
+      uniforms: { uTex: { value: dotTex }, uPR: { value: renderer.getPixelRatio() }, uScale: { value: window.innerHeight / 2 } },
+      vertexShader: `
+        attribute float aSize; attribute float aAlpha;
+        uniform float uPR; uniform float uScale;
+        varying vec3 vColor; varying float vA;
+        void main() {
+          vColor = color; vA = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(aSize * uPR * uScale / -mv.z, 0.0, 90.0 * uPR);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        uniform sampler2D uTex; varying vec3 vColor; varying float vA;
+        void main() { float a = texture2D(uTex, gl_PointCoord).a * vA; gl_FragColor = vec4(vColor * a, a); }`,
+      vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    tailGeo.setDrawRange(0, MAX_PARTICLES);
+    scene.add(new THREE.Points(tailGeo, tailMat));
+
+    const ION = new THREE.Color("#6fc8ff"), ION2 = new THREE.Color("#a98bff"), DUST = new THREE.Color("#ffe2b0"), DUST2 = new THREE.Color("#ffb070");
+    const tmp = new THREE.Vector3(), away = new THREE.Vector3(), spawnAt = new THREE.Vector3();
+    function emit(from, head, headVel, strength, dt) {
+      away.copy(head).normalize(); // points away from the sun (sun sits at the origin)
+      const count = Math.floor(strength * 1500 * dt + Math.random());
+      for (let k = 0; k < count; k++) {
+        const i = P.next; P.next = (P.next + 1) % MAX_PARTICLES;
+        const ion = Math.random() < 0.5;
+        // spread births along the path travelled this frame so the tail never looks beaded
+        tmp.randomDirection().multiplyScalar(Math.random() * 2.2).add(spawnAt.lerpVectors(from, head, Math.random()));
+        P.pos.set([tmp.x, tmp.y, tmp.z], i * 3);
+        const spread = new THREE.Vector3().randomDirection();
+        let vx, vy, vz;
+        if (ion) { // fast, straight, always pointing away from the sun
+          const s = 70 + Math.random() * 50;
+          vx = away.x * s + spread.x * 3; vy = away.y * s + spread.y * 3; vz = away.z * s + spread.z * 3;
+        } else { // slow, lags behind the comet, so it curves along the path
+          const s = 6 + Math.random() * 12;
+          vx = away.x * s - headVel.x * 0.12 + spread.x * 5;
+          vy = away.y * s - headVel.y * 0.12 + spread.y * 5;
+          vz = away.z * s - headVel.z * 0.12 + spread.z * 5;
+        }
+        P.vel.set([vx, vy, vz], i * 3);
+        P.age[i] = 0;
+        P.life[i] = ion ? 1.2 + Math.random() * 1.0 : 2.6 + Math.random() * 2.2;
+        P.size[i] = (ion ? 10 : 12) + Math.random() * 12;
+        const c = ion ? ION.clone().lerp(ION2, Math.random()) : DUST.clone().lerp(DUST2, Math.random());
+        P.col.set([c.r, c.g, c.b], i * 3);
+      }
+    }
+    function updateParticles(dt) {
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        P.age[i] += dt;
+        const k = P.age[i] / P.life[i];
+        if (k >= 1) { P.alpha[i] = 0; continue; }
+        const o = i * 3;
+        P.pos[o] += P.vel[o] * dt; P.pos[o + 1] += P.vel[o + 1] * dt; P.pos[o + 2] += P.vel[o + 2] * dt;
+        P.alpha[i] = (1 - k) * (1 - k * 0.5) * Math.min(1, P.age[i] * 12);
+      }
+      tailGeo.attributes.position.needsUpdate = true;
+      tailGeo.attributes.aAlpha.needsUpdate = true;
+      tailGeo.attributes.color.needsUpdate = true;
+      tailGeo.attributes.aSize.needsUpdate = true;
+    }
+
+    // ---------- Phone tilt (device orientation) ----------
+    // tilt.x / tilt.y are -1..1 relative to how the phone was held when it started.
+    const tilt = { x: 0, y: 0, last: -Infinity };
+    let tiltBase = null;
+    function onOrient(e) {
+      if (e.beta == null || e.gamma == null) return;
+      const angle = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      let x = e.gamma, y = e.beta; // portrait
+      if (angle === 90) { x = e.beta; y = -e.gamma; }
+      else if (angle === -90 || angle === 270) { x = -e.beta; y = e.gamma; }
+      else if (angle === 180) { x = -e.gamma; y = -e.beta; }
+      if (!tiltBase) tiltBase = { x, y };
+      // let the resting position re-centre slowly, so a new grip becomes "level"
+      tiltBase.x += (x - tiltBase.x) * 0.004;
+      tiltBase.y += (y - tiltBase.y) * 0.004;
+      tilt.x = Math.max(-1, Math.min(1, (x - tiltBase.x) / 25));
+      tilt.y = Math.max(-1, Math.min(1, (y - tiltBase.y) / 25));
+      tilt.last = performance.now();
+    }
+    const tiltActive = () => performance.now() - tilt.last < 1000;
+    if (/[?&]debug/.test(location.search)) {
+      // add ?debug to the URL to see what the sensor is doing on a real phone
+      const box = document.createElement("pre");
+      box.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top));left:8px;z-index:10;margin:0;padding:8px 10px;border-radius:8px;font:12px/1.4 monospace;color:#9ff;background:rgba(0,0,0,.6);pointer-events:none";
+      document.body.appendChild(box);
+      let raw = "-";
+      window.addEventListener("deviceorientation", (e) => (raw = `beta ${e.beta?.toFixed(1)} gamma ${e.gamma?.toFixed(1)}`));
+      setInterval(() => {
+        box.textContent = [
+          `https: ${window.isSecureContext}`,
+          `sensor api: ${"DeviceOrientationEvent" in window}`,
+          `needs tap: ${typeof window.DeviceOrientationEvent?.requestPermission === "function"}`,
+          `reading: ${raw}`,
+          `tilt: ${tilt.x.toFixed(2)}, ${tilt.y.toFixed(2)} ${tiltActive() ? "ON" : "off"}`,
+        ].join("\n");
+      }, 200);
+    }
+    window.addEventListener("orientationchange", () => (tiltBase = null));
+    {
+      // listen right away (Android and most browsers just work);
+      // only if no reading arrives, ask for the one tap iOS needs
+      const D = window.DeviceOrientationEvent;
+      if (D) window.addEventListener("deviceorientation", onOrient);
+      const isTouch = matchMedia("(pointer: coarse)").matches;
+      if (D && typeof D.requestPermission === "function" && isTouch) {
+        setTimeout(() => {
+          if (tilt.last > -Infinity) return;
+          const hint = document.createElement("div");
+          hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
+          hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
+          document.body.appendChild(hint);
+          // iOS only grants this from a finished tap (touchend / click), not pointerdown
+          const ask = () => {
+            window.removeEventListener("touchend", ask);
+            window.removeEventListener("click", ask);
+            D.requestPermission().catch(() => {}).finally(() => {
+              hint.style.opacity = "0";
+              setTimeout(() => hint.remove(), 600);
+            });
+          };
+          window.addEventListener("touchend", ask);
+          window.addEventListener("click", ask);
+        }, 1000);
+      }
+    }
+
+    // ---------- Resize ----------
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      tailMat.uniforms.uScale.value = window.innerHeight / 2;
+    });
+
+    // ---------- Story: arrive -> orbit -> break away -> fly past the camera -> dark pause ----------
+    const n = (Math.PI * 2) / PERIOD;              // mean motion
+    const M_START = Math.PI;                       // enter at the far end of the ellipse
+    const M_LEAVE = M_START + LAPS * Math.PI * 2 + 0.35; // leave just after a close pass of the sun
+    const ORBIT_TIME = (M_LEAVE - M_START) / n;
+    const LOOP = ORBIT_TIME + ESCAPE_TIME + GAP;
+
+    const head = new THREE.Vector3(), prevHead = new THREE.Vector3(), headVel = new THREE.Vector3();
+    const leaveP0 = new THREE.Vector3(), leaveP1 = new THREE.Vector3(), leaveP2 = new THREE.Vector3(), leaveP3 = new THREE.Vector3();
+    let lastLoop = -1, leaving = false;
+
+    function bezier(t, a, b, c, d, out) {
+      const u = 1 - t;
+      return out.set(0, 0, 0)
+        .addScaledVector(a, u * u * u).addScaledVector(b, 3 * u * u * t)
+        .addScaledVector(c, 3 * u * t * t).addScaledVector(d, t * t * t);
+    }
+
+    const clock = new THREE.Clock();
+    // ?t=12 starts the story 12 seconds in (handy for recording one moment)
+    const T0 = Number(new URLSearchParams(location.search).get("t")) || 0;
+    const steer = { x: 0, y: 0 };
+    let first = true;
+
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime + T0;
+      const loopIndex = Math.floor(t / LOOP);
+      const lt = t - loopIndex * LOOP;
+      if (loopIndex !== lastLoop) { lastLoop = loopIndex; leaving = false; first = true; }
+
+      let visible = 1, brightness = 1;
+      if (lt < ORBIT_TIME) {
+        orbitPos(M_START + lt * n, head);
+        visible = Math.min(1, lt / 1.2);           // fade in at the far end
+        brightness = 0.55 + 0.45 * Math.min(1, 140 / head.length()); // brighter near the sun
+      } else if (lt < ORBIT_TIME + ESCAPE_TIME) {
+        if (!leaving) {
+          leaving = true;
+          // break away along the current direction of travel and curve toward the camera
+          orbitPos(M_LEAVE, leaveP0);
+          const v = orbitPos(M_LEAVE + 0.01, new THREE.Vector3()).sub(leaveP0).normalize();
+          leaveP1.copy(leaveP0).addScaledVector(v, 260);
+          leaveP2.copy(CAM_HOME).add(new THREE.Vector3(-70, -10, -260));
+          leaveP3.copy(CAM_HOME).add(new THREE.Vector3(-150, -40, 260)); // ends behind the camera
+        }
+        const s = (lt - ORBIT_TIME) / ESCAPE_TIME;
+        bezier(Math.pow(s, 1.7), leaveP0, leaveP1, leaveP2, leaveP3, head); // speeds up as it nears
+        brightness = 1 + s * 0.6;
+      } else {
+        visible = 0;
+      }
+
+      if (first) { prevHead.copy(head); first = false; }
+      headVel.copy(head).sub(prevHead).divideScalar(Math.max(dt, 1e-4));
+      if (visible > 0) emit(prevHead, head, headVel, visible * brightness, dt);
+      prevHead.copy(head);
+      updateParticles(dt);
+
+      nucleus.position.copy(head); coma.position.copy(head); comaOuter.position.copy(head);
+      nucleus.scale.setScalar(11 * brightness);
+      coma.scale.setScalar(38 * brightness);
+      comaOuter.scale.setScalar(110 * brightness);
+      nucleus.material.opacity = visible;
+      coma.material.opacity = 0.75 * visible;
+      comaOuter.material.opacity = 0.35 * visible;
+
+      // orbit guide shows only while orbiting
+      const guide = lt < ORBIT_TIME ? Math.min(1, lt / 2) * (1 - Math.max(0, (lt - ORBIT_TIME + 1.5) / 1.5)) : 0;
+      orbitLine.material.opacity = 0.16 * guide;
+      sun.material.opacity = 0.85;
+      sunHalo.material.opacity = 0.16 + 0.05 * Math.sin(t * 2);
+
+      // camera: slow drift, phone tilt steers, slight shake while the comet roars past
+      const on = tiltActive();
+      steer.x += ((on ? tilt.x : 0) - steer.x) * 0.08;
+      steer.y += ((on ? tilt.y : 0) - steer.y) * 0.08;
+      const near = Math.max(0, 1 - head.distanceTo(CAM_HOME) / 260) * visible;
+      camera.position.set(
+        CAM_HOME.x + Math.sin(t * 0.21) * 30 + steer.x * 140 + (Math.random() - 0.5) * near * 3,
+        CAM_HOME.y + Math.sin(t * 0.29) * 18 - steer.y * 100 + (Math.random() - 0.5) * near * 3,
+        CAM_HOME.z
+      );
+      camera.lookAt(CENTER.x + steer.x * 120, CENTER.y - steer.y * 90, CENTER.z);
+      bgStars.material.uniforms.uTime.value = t;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+  </script>
+</body>
+</html>

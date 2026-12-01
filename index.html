@@ -106,6 +106,25 @@
       background: radial-gradient(circle at 50% 50%, transparent 8%, rgba(2, 3, 12, 0.85) 75%);
     }
 
+    /* thumbnail: comet orbit */
+    .t-comet { background: #000; }
+    .t-comet .ring {
+      position: absolute; left: 14%; top: 26%; width: 72%; height: 48%;
+      border: 1px dashed rgba(127, 168, 255, 0.35); border-radius: 50%;
+      transform: rotate(-8deg);
+    }
+    .t-comet .sun {
+      position: absolute; left: 70%; top: 46%; width: 14px; height: 14px; border-radius: 50%;
+      background: #ffc27a; box-shadow: 0 0 22px 8px rgba(255, 138, 61, 0.45);
+    }
+    .t-comet .head {
+      position: absolute; left: 20%; top: 60%; width: 120px; height: 6px; border-radius: 6px;
+      transform: rotate(-24deg); transform-origin: left center;
+      /* head on the sun side, tail streaming away from the sun */
+      background: linear-gradient(270deg, #fff, #7fd8ff 12%, rgba(255, 196, 120, 0.8) 30%, transparent);
+      box-shadow: 6px 0 14px -2px rgba(127, 216, 255, 0.6);
+    }
+
     footer { color: var(--muted); font-size: 0.85rem; }
     kbd {
       font: inherit; font-size: 0.8rem;
@@ -160,6 +179,7 @@
     const routes = [
       { path: "/glass-form", file: "glass-form.html", title: "글래스모피즘 입력 폼", desc: "우주 배경 위 유리 카드 폼. 자동으로 입력하고 워프 점프합니다.", thumb: '<div class="thumb t-glass"><span class="planet"></span><div class="pane"><i></i><i></i><i></i><i></i></div></div>' },
       { path: "/starfield", file: "starfield.html", title: "스타필드 워프", desc: "별이 카메라를 지나쳐 날아가고 14초마다 워프 속도로 가속합니다.", thumb: '<div class="thumb t-warp"></div>' },
+      { path: "/comet", file: "comet.html", title: "혜성 궤도", desc: "검은 우주에서 혜성이 타원 궤도를 돌다가 궤도를 벗어나 카메라 옆을 스쳐 지나갑니다.", thumb: '<div class="thumb t-comet"><span class="sun"></span><span class="ring"></span><span class="head"></span></div>' },
     ];
 
     const $ = (id) => document.getElementById(id);
