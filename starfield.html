@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Starfield Warp</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #01020a;
+    }
+    #space {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="space"></canvas>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // ---------- Settings ----------
+    const STAR_COUNT = 5000;
+    const DEPTH = 2400;          // how far away stars spawn
+    const SPREAD = 900;          // radius of the star tunnel
+    const CRUISE = 320;          // units / second
+    const WARP = 2600;           // units / second at full warp
+    const CYCLE = 14;            // seconds per cruise -> warp -> cruise loop
+
+    const canvas = document.getElementById("space");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x01020a, 1);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 5000);
+    camera.position.set(0, 0, 0);
+
+    // ---------- Soft round sprite ----------
+    function dotTexture() {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d");
+      const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, "rgba(255,255,255,1)");
+      grd.addColorStop(0.2, "rgba(255,255,255,0.85)");
+      grd.addColorStop(0.5, "rgba(255,255,255,0.18)");
+      grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }
+    const dotTex = dotTexture();
+
+    // ---------- Flying stars: glowing heads + streak tails ----------
+    const palette = ["#ffffff", "#ffffff", "#cfe0ff", "#9fc2ff", "#c9b6ff", "#ffe2b8", "#8ff0ff"].map((c) => new THREE.Color(c));
+    const star = {
+      x: new Float32Array(STAR_COUNT),
+      y: new Float32Array(STAR_COUNT),
+      z: new Float32Array(STAR_COUNT),
+      v: new Float32Array(STAR_COUNT),  // personal speed multiplier
+    };
+
+    const headPos = new Float32Array(STAR_COUNT * 3);
+    const headCol = new Float32Array(STAR_COUNT * 3);
+    const headSize = new Float32Array(STAR_COUNT);
+    const linePos = new Float32Array(STAR_COUNT * 6);
+    const lineCol = new Float32Array(STAR_COUNT * 6);
+
+    function placeStar(i, z) {
+      // keep a small empty core so nothing flies straight into the lens
+      const r = 30 + Math.pow(Math.random(), 0.6) * SPREAD;
+      const a = Math.random() * Math.PI * 2;
+      star.x[i] = Math.cos(a) * r;
+      star.y[i] = Math.sin(a) * r;
+      star.z[i] = z;
+      star.v[i] = 0.6 + Math.random() * 0.8;
+      const c = palette[(Math.random() * palette.length) | 0];
+      headCol.set([c.r, c.g, c.b], i * 3);
+      lineCol.set([c.r, c.g, c.b, 0, 0, 0], i * 6); // head bright, tail fades to black (additive)
+      headSize[i] = 1 + Math.random() * 2.6;
+    }
+    for (let i = 0; i < STAR_COUNT; i++) placeStar(i, -Math.random() * DEPTH);
+
+    const headGeo = new THREE.BufferGeometry();
+    headGeo.setAttribute("position", new THREE.BufferAttribute(headPos, 3));
+    headGeo.setAttribute("color", new THREE.BufferAttribute(headCol, 3));
+    headGeo.setAttribute("aSize", new THREE.BufferAttribute(headSize, 1));
+    const headMat = new THREE.ShaderMaterial({
+      uniforms: { uTex: { value: dotTex }, uPR: { value: renderer.getPixelRatio() }, uScale: { value: window.innerHeight / 2 } },
+      vertexShader: `
+        attribute float aSize;
+        varying vec3 vColor;
+        varying float vFade;
+        uniform float uPR;
+        uniform float uScale;
+        void main() {
+          vColor = color;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float d = -mv.z;
+          vFade = smoothstep(${DEPTH.toFixed(1)}, ${(DEPTH * 0.55).toFixed(1)}, d); // fade in from far away
+          gl_PointSize = clamp(aSize * uPR * uScale * 5.0 / d, 1.2 * uPR, 46.0 * uPR);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        varying vec3 vColor;
+        varying float vFade;
+        void main() {
+          float a = texture2D(uTex, gl_PointCoord).a * vFade;
+          gl_FragColor = vec4(vColor * a, a);
+        }`,
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    scene.add(new THREE.Points(headGeo, headMat));
+
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.BufferAttribute(linePos, 3));
+    lineGeo.setAttribute("color", new THREE.BufferAttribute(lineCol, 3));
+    const lineMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    scene.add(new THREE.LineSegments(lineGeo, lineMat));
+
+    // ---------- Far background: static dust + nebula ----------
+    {
+      const N = 2500, p = new Float32Array(N * 3);
+      for (let i = 0; i < N; i++) {
+        const a = Math.random() * Math.PI * 2, r = Math.random() * 2600;
+        p.set([Math.cos(a) * r, Math.sin(a) * r, -3800 - Math.random() * 600], i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+      scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+        size: 5, map: dotTex, color: 0x8fa6ff, transparent: true, opacity: 0.55,
+        depthWrite: false, blending: THREE.AdditiveBlending,
+      })));
+    }
+
+    function nebulaTexture(hex) {
+      const c = document.createElement("canvas");
+      c.width = c.height = 256;
+      const g = c.getContext("2d");
+      for (let i = 0; i < 22; i++) {
+        const x = 128 + (Math.random() - 0.5) * 130, y = 128 + (Math.random() - 0.5) * 130;
+        const r = 30 + Math.random() * 90;
+        const grd = g.createRadialGradient(x, y, 0, x, y, r);
+        grd.addColorStop(0, hex + "30");
+        grd.addColorStop(1, hex + "00");
+        g.fillStyle = grd;
+        g.fillRect(0, 0, 256, 256);
+      }
+      // round soft mask so no square sprite edges show
+      g.globalCompositeOperation = "destination-in";
+      const mask = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+      mask.addColorStop(0, "rgba(0,0,0,1)");
+      mask.addColorStop(0.6, "rgba(0,0,0,0.6)");
+      mask.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = mask;
+      g.fillRect(0, 0, 256, 256);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    }
+    const nebulae = ["#6a4bff", "#1fb8ff", "#ff3d9a", "#3a5bff", "#8a3dff"].map((hex, i) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: nebulaTexture(hex), transparent: true, opacity: 0.45,
+        depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      const sc = 2600 + Math.random() * 1800;
+      s.scale.set(sc, sc, 1);
+      const a = (i / 5) * Math.PI * 2;
+      s.position.set(Math.cos(a) * 1300, Math.sin(a) * 800, -4000);
+      s.userData.spin = (Math.random() - 0.5) * 0.04;
+      scene.add(s);
+      return s;
+    });
+
+    // glow at the vanishing point, brightens during warp
+    const core = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: dotTex, color: 0x9fc8ff, transparent: true, opacity: 0.25,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    core.position.set(0, 0, -3500);
+    core.scale.set(900, 900, 1);
+    scene.add(core);
+
+    // ---------- Resize ----------
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      headMat.uniforms.uScale.value = window.innerHeight / 2;
+    });
+
+    // ---------- Auto speed profile: cruise -> build-up -> warp -> slow down ----------
+    const smooth = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+    function warpAmount(t) {
+      const p = (t % CYCLE) / CYCLE;
+      return smooth(0.35, 0.55, p) * (1 - smooth(0.78, 0.98, p)); // 0 = cruise, 1 = full warp
+    }
+
+    // ---------- Loop ----------
+    const clock = new THREE.Clock();
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+      const w = warpAmount(t);
+      const speed = CRUISE + (WARP - CRUISE) * w * w;
+      const tail = 0.06 + w * 0.08;               // seconds of motion drawn as a streak
+
+      for (let i = 0; i < STAR_COUNT; i++) {
+        const v = speed * star.v[i];
+        star.z[i] += v * dt;
+        if (star.z[i] > -5) placeStar(i, -DEPTH - Math.random() * 200);
+        const x = star.x[i], y = star.y[i], z = star.z[i];
+        headPos[i * 3] = x; headPos[i * 3 + 1] = y; headPos[i * 3 + 2] = z;
+        const o = i * 6;
+        linePos[o] = x; linePos[o + 1] = y; linePos[o + 2] = z;
+        linePos[o + 3] = x; linePos[o + 4] = y; linePos[o + 5] = z - v * tail;
+      }
+      headGeo.attributes.position.needsUpdate = true;
+      lineGeo.attributes.position.needsUpdate = true;
+      lineMat.opacity = 0.55 + w * 0.45;
+
+      // camera: gentle drift and roll, lens widens at warp
+      camera.position.x = Math.sin(t * 0.23) * 40;
+      camera.position.y = Math.sin(t * 0.31) * 28;
+      camera.lookAt(Math.sin(t * 0.17) * 60, Math.cos(t * 0.13) * 40, -1000);
+      camera.rotation.z += t * 0.03 + Math.sin(t * 0.4) * 0.05;
+      camera.fov = 60 + w * 28;
+      camera.updateProjectionMatrix();
+
+      core.material.opacity = 0.2 + w * 0.6;
+      core.scale.setScalar(900 + w * 900);
+      nebulae.forEach((n) => { n.material.rotation += n.userData.spin * dt * (1 + w * 6); n.material.opacity = 0.45 - w * 0.2; });
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+  </script>
+</body>
+</html>
