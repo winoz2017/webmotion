@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>From idea to app with Claude Code</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* the 1920x1080 frame, letterboxed to fit any window */
+    #stage {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9;
+      display: block; background: #05040a; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="1920" height="1080"></canvas>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      "From idea to app with Claude Code" — a 15 s glassmorphism explainer.
+      Every frame is a pure function of t (seconds), so renderAt(t) always gives the same picture:
+        window.renderAt(t)   draw the frame at time t
+        window.ready         resolves once fonts and textures are in place
+      URL options: ?t=7.2 freeze on a time · ?q=0.5 render at half resolution
+      Playback: click or Space pauses, arrow keys step 1/60 s.
+    */
+
+    const DURATION = 15, FPS = 60, W = 1920, H = 1080;
+    const ACCENT = "#ff8a4c";
+    const SANS = '"SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif';
+    const MONO = '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace';
+    const params = new URLSearchParams(location.search);
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+
+    // ---------- math helpers ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    // ---------- renderer and HDR targets ----------
+    const canvas = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W * Q, H * Q, false);
+    renderer.toneMapping = THREE.NoToneMapping; // tone mapping happens in the final pass
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 }); // HDR + MSAA
+    const bloomLevels = [2, 4, 8].map((d) => ({
+      a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+      b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+    }));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, W / H, 0.05, 600);
+
+    // ---------- dome: dark space lit by huge soft colour masses ----------
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.085 } },
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uGain; varying vec3 vD;
+        vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
+        void main(){
+          vec3 d = normalize(vD);
+          vec3 c = vec3(0.010, 0.008, 0.022);
+          c += blob(d, vec3(-0.75, 0.45, -0.55), vec3(0.42, 0.14, 0.85), 3.2);  // purple
+          c += blob(d, vec3( 0.80, -0.15, -0.55), vec3(1.00, 0.40, 0.12), 3.6); // orange
+          c += blob(d, vec3( 0.15, 0.75, -0.65), vec3(0.10, 0.30, 1.00), 3.0);  // blue
+          c += blob(d, vec3(-0.20, -0.55, -0.80), vec3(0.95, 0.22, 0.55), 4.0); // pink
+          c += blob(d, vec3( 0.30, 0.10, 0.95), vec3(0.30, 0.18, 0.70), 2.5);   // behind the camera, for reflections
+          gl_FragColor = vec4(c * uGain, 1.0);
+        }`,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), domeMat);
+    dome.frustumCulled = false;
+    scene.add(dome);
+    {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.75; // glass reflects a brighter dome
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
+      scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
+    }
+    scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+    const key = new THREE.DirectionalLight(0xffe6d6, 1.2); key.position.set(-6, 10, 8); scene.add(key);
+
+    // ---------- glass panels ----------
+    function roundedShape(w, h, r) {
+      const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+      s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+      s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    }
+    const frosted = (opts = {}) => new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, metalness: 0, roughness: 0.4, transmission: 1, thickness: 0.35, ior: 1.45,
+      clearcoat: 0.4, clearcoatRoughness: 0.3, envMapIntensity: 1.1,
+      attenuationColor: new THREE.Color(0xefe8ff), attenuationDistance: 2.5, ...opts,
+    });
+    function glassPanel(w, h, depth = 0.12, r = 0.22, mat = frosted()) {
+      const geo = new THREE.ExtrudeGeometry(roundedShape(w, h, r), { depth, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 4, curveSegments: 14 });
+      geo.translate(0, 0, -depth / 2);
+      return new THREE.Mesh(geo, mat);
+    }
+    // a canvas texture drawn on a plane just in front of a panel, redrawn every frame
+    const uiLayers = [];
+    function uiLayer(w, h, ppu, draw, { z = 0, live = true } = {}) {
+      const c = document.createElement("canvas");
+      c.width = Math.round(w * ppu); c.height = Math.round(h * ppu);
+      const g = c.getContext("2d");
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      mat.color.setScalar(0.94); // keep UI white just under the bloom threshold
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.position.z = z;
+      mesh.renderOrder = 10;
+      const layer = { c, g, tex, draw, mesh, live, w: c.width, h: c.height, drawn: false };
+      uiLayers.push(layer);
+      return layer;
+    }
+
+    // canvas drawing helpers
+    function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+    function text(g, str, x, y, { size = 32, weight = 500, color = "#fff", font = SANS, align = "left", base = "alphabetic", spacing = 0, alpha = 1 } = {}) {
+      g.save(); g.globalAlpha *= alpha; g.font = `${weight} ${size}px ${font}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = base;
+      g.letterSpacing = `${spacing}px`; g.fillText(str, x, y); g.restore();
+    }
+    function glassCard(g, x, y, w, h, r, { fill = "rgba(255,255,255,0.07)", stroke = "rgba(255,255,255,0.75)", lw = 2.5 } = {}) {
+      rr(g, x, y, w, h, r); g.fillStyle = fill; g.fill();
+      const sheen = g.createLinearGradient(x, y, x, y + h); sheen.addColorStop(0, "rgba(255,255,255,0.10)"); sheen.addColorStop(0.4, "rgba(255,255,255,0)");
+      g.fillStyle = sheen; g.fill();
+      g.lineWidth = lw; g.strokeStyle = stroke; g.stroke();
+    }
+    const blink = (t) => (Math.floor(t * 2.4) % 2 === 0 ? 1 : 0);
+
+    // step label: orange "STEP 0X" and a large white word, a still texture above each scene
+    function stepLabel(step, word) {
+      const L = uiLayer(5.6, 1.15, 220, (g, w, h) => {
+        text(g, `STEP ${step}`, w / 2, 58, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 10 });
+        text(g, word, w / 2, 205, { size: 118, weight: 700, color: "#fff", align: "center", spacing: -2 });
+      }, { live: false });
+      L.mesh.position.set(0, 2.02, 0);
+      return L.mesh;
+    }
+
+    // ---------- the four scenes, each at its own place in space ----------
+    const SCENES = [V(0, 0, 0), V(9.5, 1.2, -6), V(19.5, -0.4, -2.5), V(29, 0.9, -10.5)];
+    const SPANS = [[0, 3], [3, 6], [6, 9.75], [9.75, 12.5]];
+    const groups = SCENES.map((p) => { const g = new THREE.Group(); g.position.copy(p); scene.add(g); return g; });
+    const glows = []; // HDR sprites that feed the bloom
+
+    const glowTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 128;
+      const g = c.getContext("2d"), grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.25, "rgba(255,255,255,0.45)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    })();
+    function glowSprite(color, size) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      s.scale.setScalar(size); s.renderOrder = 20; return s;
+    }
+
+    // ===== STEP 01 · Describe it — chat (0–3 s) =====
+    const PROMPT = "Build me a habit tracker with streaks.";
+    const REPLY = "On it. Here’s the plan.";
+    {
+      const G = groups[0];
+      G.add(stepLabel("01", "Describe it"));
+      const panel = glassPanel(4.8, 3.0); panel.position.y = -0.4; G.add(panel);
+      const ui = uiLayer(4.8, 3.0, 220, (g, w, h, s) => {
+        glassCard(g, 6, 6, w - 12, h - 12, 46);
+        // header
+        g.fillStyle = ACCENT; g.beginPath(); g.arc(58, 62, 9, 0, Math.PI * 2); g.fill();
+        text(g, "Claude Code", 82, 72, { size: 30, weight: 600 });
+        text(g, "~/habit-tracker", w - 50, 72, { size: 26, weight: 500, color: "rgba(255,255,255,0.55)", align: "right", font: MONO });
+        g.fillStyle = "rgba(255,255,255,0.18)"; g.fillRect(36, 104, w - 72, 2);
+
+        const sent = s >= 1.72;
+        // user bubble rises from the input once sent
+        if (sent) {
+          const k = easeOutExpo(prog(s, 1.72, 2.1));
+          const bw = 760, bh = 80, bx = w - 46 - bw, by = lerp(h - 150, 140, k);
+          g.save(); g.globalAlpha = k;
+          rr(g, bx, by, bw, bh, 38); g.fillStyle = "rgba(255,138,76,0.28)"; g.fill(); g.strokeStyle = ACCENT; g.lineWidth = 2.5; g.stroke();
+          text(g, PROMPT, bx + 30, by + 51, { size: 34, weight: 500 });
+          g.restore();
+        }
+        // assistant bubble: typing dots, then the reply
+        if (s >= 2.0) {
+          const k = easeOutExpo(prog(s, 2.0, 2.3));
+          const bx = 46, by = 250, bw = s < 2.4 ? 150 : 520, bh = 80;
+          g.save(); g.globalAlpha = k;
+          rr(g, bx, by + (1 - k) * 20, bw, bh, 38); g.fillStyle = "rgba(255,255,255,0.10)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.7)"; g.lineWidth = 2.5; g.stroke();
+          if (s < 2.4) {
+            for (let i = 0; i < 3; i++) {
+              const a = 0.35 + 0.65 * Math.max(0, Math.sin((s * 7 - i * 0.9)));
+              g.fillStyle = `rgba(255,255,255,${a})`; g.beginPath(); g.arc(bx + 44 + i * 30, by + 38 - a * 6, 8, 0, Math.PI * 2); g.fill();
+            }
+          } else {
+            const n = Math.floor(REPLY.length * prog(s, 2.4, 2.75));
+            text(g, REPLY.slice(0, n), bx + 30, by + 51, { size: 34, weight: 500 });
+          }
+          g.restore();
+        }
+        // input bar with typed prompt and blinking caret
+        const ix = 36, iy = h - 132, iw = w - 72, ih = 96;
+        rr(g, ix, iy, iw, ih, 48); g.fillStyle = "rgba(255,255,255,0.09)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
+        const typed = sent ? "" : PROMPT.slice(0, Math.floor(PROMPT.length * prog(s, 0.3, 1.5)));
+        if (typed) text(g, typed, ix + 36, iy + 61, { size: 35, weight: 500 });
+        else text(g, sent ? "Reply…" : "Describe what you want to build…", ix + 36, iy + 60, { size: 32, weight: 400, color: "rgba(255,255,255,0.45)" });
+        if (!sent && blink(s)) {
+          g.font = `500 35px ${SANS}`; const cx = ix + 36 + (typed ? g.measureText(typed).width + 4 : 0);
+          g.fillStyle = ACCENT; g.fillRect(cx, iy + 28, 3, 42);
+        }
+        // send button
+        const glow = prog(s, 1.5, 1.62) * (1 - prog(s, 1.95, 2.3));
+        g.save(); g.shadowColor = ACCENT; g.shadowBlur = 40 * glow;
+        g.fillStyle = glow > 0.05 ? ACCENT : "rgba(255,138,76,0.55)"; g.beginPath(); g.arc(ix + iw - 50, iy + ih / 2, 32, 0, Math.PI * 2); g.fill(); g.restore();
+        g.strokeStyle = "#fff"; g.lineWidth = 4.5; g.lineCap = "round"; g.lineJoin = "round";
+        const bx = ix + iw - 50, byy = iy + ih / 2;
+        g.beginPath(); g.moveTo(bx, byy + 14); g.lineTo(bx, byy - 13); g.moveTo(bx - 12, byy - 2); g.lineTo(bx, byy - 14); g.lineTo(bx + 12, byy - 2); g.stroke();
+      }, { z: 0.11 });
+      ui.mesh.position.y = -0.4; G.add(ui.mesh);
+      // HDR glow on the send button so only it blooms
+      const sendGlow = glowSprite(new THREE.Color(1, 0.54, 0.3).multiplyScalar(6), 0.9);
+      sendGlow.position.set(4.8 / 2 - (36 + 50) / 220, -0.4 - 1.5 + (132 - 48) / 220, 0.2);
+      G.add(sendGlow);
+      glows.push({ sprite: sendGlow, at: (t) => prog(t, 1.5, 1.62) * (1 - prog(t, 1.95, 2.3)) });
+    }
+
+    // ===== STEP 02 · Plan it — stacked cards and five tasks (3–6 s) =====
+    const TASKS = ["Scaffold React + Vite app", "Model habits and daily check-ins", "Write the streak logic", "Build the habit list UI", "Add charts and tests"];
+    const backCards = [];
+    {
+      const G = groups[1];
+      G.add(stepLabel("02", "Plan it"));
+      for (let i = 3; i >= 1; i--) { // cards stacked behind for depth
+        const c = glassPanel(4.5, 2.95, 0.1, 0.22, frosted({ roughness: 0.45 }));
+        c.position.set(-0.32 * i, -0.4 + 0.2 * i, -0.42 * i);
+        c.rotation.set(0.02 * i, 0.07 * i, -0.025 * i);
+        G.add(c); backCards.push({ mesh: c, i, base: c.position.clone() });
+        const edge = uiLayer(4.5, 2.95, 90, (g, w, h) => glassCard(g, 4, 4, w - 8, h - 8, 20, { fill: "rgba(255,255,255,0.03)", stroke: "rgba(255,255,255,0.35)", lw: 1.5 }), { z: 0.1, live: false });
+        edge.mesh.position.z = 0.12; c.add(edge.mesh);
+      }
+      const panel = glassPanel(4.5, 2.95); panel.position.y = -0.4; G.add(panel);
+      const ui = uiLayer(4.5, 2.95, 220, (g, w, h, s) => {
+        glassCard(g, 6, 6, w - 12, h - 12, 46);
+        const done = TASKS.filter((_, i) => s >= 1.0 + i * 0.36 + 0.22).length;
+        text(g, "Plan", 46, 74, { size: 34, weight: 700 });
+        text(g, `${done}/5 done`, w - 46, 74, { size: 28, weight: 500, color: done === 5 ? ACCENT : "rgba(255,255,255,0.6)", align: "right" });
+        TASKS.forEach((task, i) => {
+          const a = easeOutExpo(prog(s, 0.2 + i * 0.11, 0.65 + i * 0.11));
+          if (a <= 0) return;
+          const y = 112 + i * 88, x = 46 + (1 - a) * 260;
+          g.save(); g.globalAlpha = a;
+          rr(g, x, y, w - 92, 72, 24); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 1.5; g.stroke();
+          const c0 = 1.0 + i * 0.36, ck = prog(s, c0, c0 + 0.2), sk = prog(s, c0 + 0.08, c0 + 0.34);
+          // check circle fills, tick draws itself
+          const cx = x + 44, cy = y + 36;
+          g.beginPath(); g.arc(cx, cy, 17, 0, Math.PI * 2);
+          if (ck > 0) { g.fillStyle = `rgba(255,138,76,${0.25 + 0.75 * ck})`; g.fill(); }
+          g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
+          if (ck > 0) {
+            g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = "round"; g.lineJoin = "round";
+            const p1 = [cx - 8, cy + 1], p2 = [cx - 2, cy + 7], p3 = [cx + 9, cy - 6];
+            g.beginPath(); g.moveTo(...p1);
+            const k1 = clamp(ck * 2), k2 = clamp(ck * 2 - 1);
+            g.lineTo(lerp(p1[0], p2[0], k1), lerp(p1[1], p2[1], k1));
+            if (k2 > 0) g.lineTo(lerp(p2[0], p3[0], k2), lerp(p2[1], p3[1], k2));
+            g.stroke();
+          }
+          g.font = `500 30px ${SANS}`;
+          const tw = g.measureText(task).width;
+          text(g, task, x + 82, y + 46, { size: 30, weight: 500, color: sk > 0 ? `rgba(255,255,255,${1 - 0.45 * sk})` : "#fff" });
+          if (sk > 0) { g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(x + 80, y + 36, tw * sk + 4, 2.5); }
+          g.restore();
+        });
+        // progress bar
+        const pk = done / 5;
+        rr(g, 46, h - 40, w - 92, 8, 4); g.fillStyle = "rgba(255,255,255,0.15)"; g.fill();
+        if (pk > 0) { rr(g, 46, h - 40, (w - 92) * pk, 8, 4); g.fillStyle = ACCENT; g.fill(); }
+      }, { z: 0.11 });
+      ui.mesh.position.y = -0.4; G.add(ui.mesh);
+    }
+
+    // ===== STEP 03 · Build it — code editor, orbiting files, tests (6–9.75 s) =====
+    const CODE = [
+      `import { useState } from "react";`,
+      `import { streakOf } from "./streak";`,
+      ``,
+      `export function HabitTracker({ habits }) {`,
+      `  const [done, setDone] = useState({});`,
+      `  const streak = streakOf(done);`,
+      `  return (`,
+      `    <ul className="habits">`,
+      `      {habits.map((h) => (`,
+      `        <Habit key={h.id} {...h} onCheck={setDone} />`,
+      `      ))}`,
+      `      <Streak days={streak} />`,
+      `    </ul>`,
+      `  );`,
+      `}`,
+    ];
+    const CODE_CHARS = CODE.reduce((n, l) => n + l.length + 1, 0);
+    const KEYWORDS = new Set(["import", "from", "export", "function", "const", "return"]);
+    function tokens(line) { // tiny JSX highlighter
+      const out = [];
+      const re = /(\s+)|("[^"]*")|(<\/?|\/?>)|([A-Za-z_][\w]*)|([{}()[\];.,=:]|\.\.\.)|(.)/g;
+      let m, prevTag = false;
+      while ((m = re.exec(line))) {
+        const [s, ws, str, tag, word, punct] = m;
+        let color = "#e6e8ef";
+        if (ws) color = null;
+        else if (str) color = "#c3e88d";
+        else if (tag) color = ACCENT;
+        else if (word) {
+          if (KEYWORDS.has(word)) color = "#c792ea";
+          else if (prevTag) color = /^[A-Z]/.test(word) ? "#ffcb6b" : ACCENT;
+          else if (/^[A-Z]/.test(word)) color = "#ffcb6b";
+          else if (line[m.index + s.length] === "(") color = "#82aaff";
+          else if (line[m.index + s.length] === "=" && line[m.index + s.length + 1] !== "=") color = "#f78c6c";
+          else color = "#e6e8ef";
+        } else if (punct) color = "rgba(230,232,239,0.6)";
+        prevTag = !!tag;
+        out.push([s, color]);
+      }
+      return out;
+    }
+    const FILES = ["App.jsx", "streak.js", "Habit.jsx", "useHabits.js", "styles.css", "App.test.jsx"];
+    const FILE_COLORS = ["#82aaff", "#ffcb6b", "#82aaff", "#c792ea", "#5fd3f3", "#34d399"];
+    const tiles = [];
+    let badge, badgeGlow;
+    {
+      const G = groups[2];
+      G.add(stepLabel("03", "Build it"));
+      const darkGlass = frosted({ color: 0x3a3f55, roughness: 0.35, transmission: 0.82, attenuationColor: new THREE.Color(0x202436), attenuationDistance: 0.8 });
+      const panel = glassPanel(5.1, 3.05, 0.14, 0.2, darkGlass); panel.position.y = -0.42; G.add(panel);
+      const ui = uiLayer(5.1, 3.05, 220, (g, w, h, s) => {
+        rr(g, 6, 6, w - 12, h - 12, 40); g.fillStyle = "rgba(10,12,22,0.62)"; g.fill();
+        g.lineWidth = 2.5; g.strokeStyle = "rgba(255,255,255,0.7)"; g.stroke();
+        // window controls
+        ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(50 + i * 34, 52, 11, 0, Math.PI * 2); g.fill(); });
+        // tabs
+        const tabs = ["HabitTracker.jsx", "streak.js", "App.test.jsx"];
+        let tx = 170;
+        tabs.forEach((name, i) => {
+          g.font = `500 24px ${MONO}`; const tw = g.measureText(name).width + 44;
+          rr(g, tx, 26, tw, 52, 14); g.fillStyle = i === 0 ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.03)"; g.fill();
+          text(g, name, tx + 22, 60, { size: 24, font: MONO, color: i === 0 ? "#fff" : "rgba(255,255,255,0.5)" });
+          if (i === 0) { g.fillStyle = ACCENT; g.fillRect(tx + 14, 74, tw - 28, 3); }
+          tx += tw + 10;
+        });
+        g.fillStyle = "rgba(255,255,255,0.14)"; g.fillRect(20, 92, w - 40, 2);
+        // code, typed in
+        let left = Math.floor(CODE_CHARS * prog(s, 0.35, 2.55));
+        const lh = 35, x0 = 108, y0 = 136;
+        g.font = `400 25px ${MONO}`;
+        let caret = null;
+        CODE.forEach((line, i) => {
+          const y = y0 + i * lh;
+          text(g, String(i + 1).padStart(2, " "), 70, y, { size: 22, font: MONO, color: "rgba(255,255,255,0.28)", align: "right" });
+          if (left <= 0) return;
+          const vis = line.slice(0, Math.min(line.length, left));
+          left -= line.length + 1;
+          let x = x0;
+          for (const [tok, color] of tokens(vis)) {
+            g.font = `400 25px ${MONO}`;
+            if (color) { g.fillStyle = color; g.fillText(tok, x, y); }
+            x += g.measureText(tok).width;
+          }
+          caret = [x, y];
+        });
+        if (caret && s < 2.9 && blink(s)) { g.fillStyle = ACCENT; g.fillRect(caret[0] + 2, caret[1] - 24, 3, 30); }
+      }, { z: 0.12 });
+      ui.mesh.position.y = -0.42; G.add(ui.mesh);
+
+      // six file tiles orbiting the editor
+      FILES.forEach((name, i) => {
+        const tile = new THREE.Group();
+        const body = glassPanel(1.3, 0.44, 0.06, 0.14, frosted({ roughness: 0.3 }));
+        tile.add(body);
+        const lab = uiLayer(1.3, 0.44, 200, (g, w, h) => {
+          glassCard(g, 3, 3, w - 6, h - 6, 26, { lw: 2 });
+          g.fillStyle = FILE_COLORS[i]; rr(g, 22, 26, 30, 36, 6); g.fill();
+          text(g, name, 66, 56, { size: 26, weight: 500, font: MONO });
+        }, { z: 0.085, live: false });
+        tile.add(lab.mesh);
+        G.add(tile);
+        tiles.push({ tile, i });
+      });
+
+      // green "tests passed" badge
+      badge = uiLayer(2.3, 0.5, 220, (g, w, h) => {
+        rr(g, 4, 4, w - 8, h - 8, (h - 8) / 2); g.fillStyle = "#22b45a"; g.fill();
+        g.strokeStyle = "rgba(255,255,255,0.85)"; g.lineWidth = 3; g.stroke();
+        text(g, "✓ 12 tests passed", w / 2, h / 2 + 11, { size: 34, weight: 700, align: "center" });
+      }, { live: false });
+      badge.mesh.position.set(1.5, 0.98, 0.55); // top-right corner: the tile ring passes low in front, so it never covers this
+      G.add(badge.mesh);
+      badgeGlow = glowSprite(new THREE.Color(0.2, 1, 0.45).multiplyScalar(1.6), 1.3);
+      badgeGlow.position.set(1.5, 0.98, 0.3);
+      badgeGlow.renderOrder = 9; // drawn before the badge, so the glow sits behind its text
+      G.add(badgeGlow);
+      glows.push({ sprite: badgeGlow, at: (t) => { const s = t - SPANS[2][0]; return prog(s, 2.95, 3.1) * (1 - 0.6 * prog(s, 3.1, 3.6)); } });
+    }
+
+    // ===== STEP 04 · Ship it — phone, app screen, confetti (10–12.5 s) =====
+    let phone, confetti, confettiData;
+    const HABITS = ["Drink water", "Read 20 min", "Workout", "Meditate"];
+    {
+      const G = groups[3];
+      G.add(stepLabel("04", "Ship it"));
+      phone = new THREE.Group();
+      phone.position.y = -0.62;
+      const body = glassPanel(1.82, 3.5, 0.16, 0.3, frosted({ roughness: 0.32, thickness: 0.5 }));
+      phone.add(body);
+      const screen = uiLayer(1.66, 3.34, 330, (g, w, h, s) => {
+        rr(g, 0, 0, w, h, 74);
+        const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "rgba(28,22,48,0.92)"); bg.addColorStop(1, "rgba(18,16,30,0.94)");
+        g.fillStyle = bg; g.fill();
+        g.lineWidth = 3; g.strokeStyle = "rgba(255,255,255,0.7)"; g.stroke();
+        rr(g, w / 2 - 70, 22, 140, 34, 17); g.fillStyle = "#000"; g.fill(); // camera island
+        text(g, "9:41", 60, 50, { size: 24, weight: 600 });
+        text(g, "Today", 46, 128, { size: 26, weight: 500, color: "rgba(255,255,255,0.55)" });
+        text(g, "Habits", 46, 182, { size: 50, weight: 700 });
+        // streak card
+        rr(g, 34, 214, w - 68, 210, 34); g.fillStyle = "rgba(255,138,76,0.18)"; g.fill(); g.strokeStyle = ACCENT; g.lineWidth = 2.5; g.stroke();
+        const n = Math.round(12 * smooth(prog(s, 0.55, 1.45)));
+        g.save(); g.translate(96, 330); // flame
+        g.fillStyle = ACCENT; g.beginPath(); g.moveTo(0, -58); g.bezierCurveTo(40, -20, 40, 30, 0, 44); g.bezierCurveTo(-40, 30, -40, -10, -6, -24); g.bezierCurveTo(-4, -8, 6, -6, 0, -58); g.fill();
+        g.fillStyle = "#ffd0a8"; g.beginPath(); g.moveTo(0, -6); g.bezierCurveTo(18, 10, 16, 30, 0, 38); g.bezierCurveTo(-16, 30, -16, 12, 0, -6); g.fill();
+        g.restore();
+        text(g, String(n), 160, 362, { size: 120, weight: 800 });
+        g.font = `800 120px ${SANS}`; const nw = g.measureText(String(n)).width;
+        text(g, "day streak", 170 + nw, 356, { size: 30, weight: 600, color: "#ffd0a8" });
+        // habit list
+        HABITS.forEach((hb, i) => {
+          const y = 456 + i * 82, ck = prog(s, 0.95 + i * 0.22, 1.12 + i * 0.22);
+          rr(g, 34, y, w - 68, 68, 22); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.3)"; g.lineWidth = 1.5; g.stroke();
+          text(g, hb, 82 + 30, y + 44, { size: 28, weight: 500, color: ck >= 1 ? "rgba(255,255,255,0.65)" : "#fff" });
+          g.beginPath(); g.arc(72, y + 34, 16, 0, Math.PI * 2);
+          if (ck > 0) { g.fillStyle = `rgba(255,138,76,${ck})`; g.fill(); }
+          g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
+          if (ck > 0.4) { g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = "round"; g.beginPath(); g.moveTo(64, y + 35); g.lineTo(70, y + 41); g.lineTo(81, y + 28); g.stroke(); }
+        });
+        // weekly bar chart
+        const cy = 800, chH = 250;
+        rr(g, 34, cy, w - 68, chH + 70, 30); g.fillStyle = "rgba(255,255,255,0.06)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.3)"; g.lineWidth = 1.5; g.stroke();
+        text(g, "This week", 60, cy + 46, { size: 26, weight: 600 });
+        const vals = [0.45, 0.7, 0.55, 0.85, 0.62, 0.95, 0.8], days = "MTWTFSS";
+        const bw = 44, gap = (w - 68 - 60 - bw * 7) / 6;
+        vals.forEach((v, i) => {
+          const gk = easeOutExpo(prog(s, 1.2 + i * 0.07, 1.75 + i * 0.07));
+          const bh = (chH - 90) * v * gk, x = 64 + i * (bw + gap), base = cy + chH + 10;
+          if (bh > 1) {
+            rr(g, x, base - bh, bw, bh, 10);
+            const bg2 = g.createLinearGradient(0, base - bh, 0, base); bg2.addColorStop(0, i === 5 ? "#ffb184" : "rgba(255,255,255,0.85)"); bg2.addColorStop(1, i === 5 ? ACCENT : "rgba(255,255,255,0.35)");
+            g.fillStyle = bg2; g.fill();
+          }
+          text(g, days[i], x + bw / 2, base + 40, { size: 22, weight: 500, color: "rgba(255,255,255,0.6)", align: "center" });
+        });
+      }, { z: 0.135 });
+      phone.add(screen.mesh);
+      G.add(phone);
+
+      // instanced confetti burst with gravity
+      const N = 360, rnd = seeded(2024);
+      confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.07, 0.12), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false }), N);
+      confetti.frustumCulled = false;
+      const palette = ["#ff8a4c", "#ff5fa2", "#a77bff", "#4fa3ff", "#ffd166", "#ffffff", "#34d399"];
+      confettiData = [];
+      for (let i = 0; i < N; i++) {
+        // burst outward in the screen plane from just behind the phone, so the app stays readable
+        const a = rnd() * Math.PI * 2, sp = 2.6 + rnd() * 3.0;
+        const dir = V(Math.cos(a), Math.sin(a) * 0.8 + 0.35, -(0.05 + rnd() * 0.3)).normalize();
+        confettiData.push({ v: dir.multiplyScalar(sp), spin: V(rnd() * 12 - 6, rnd() * 12 - 6, rnd() * 12 - 6), drag: 1.2 + rnd() * 0.8 });
+        confetti.setColorAt(i, new THREE.Color(palette[i % palette.length]).multiplyScalar(1.15));
+      }
+      G.add(confetti);
+    }
+    const CONFETTI_AT = 1.6; // seconds into STEP 04
+    const confettiOrigin = V(0, -0.35, -0.3);
+
+    // ---------- a glowing tube that connects every scene, drawn as the story runs ----------
+    const tubeCurve = new THREE.CatmullRomCurve3([
+      V(-6, -2.6, 3), V(-1.5, -2.35, 0.9), V(3.5, -2.0, -1.8), V(9.5, -1.35, -5.0), V(14.5, -2.4, -4.5),
+      V(19.5, -2.55, -1.6), V(24.5, -1.9, -5.8), V(29, -1.75, -9.4), V(34, -1.2, -13.5),
+    ], false, "catmullrom", 0.5);
+    const tubeMat = new THREE.ShaderMaterial({
+      uniforms: { uProgress: { value: 0 }, uAll: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uProgress; uniform float uAll; varying vec2 vUv;
+        void main(){
+          float u = vUv.x;
+          if (u > uProgress) discard;
+          float head = exp(-(uProgress - u) * 30.0);
+          vec3 body = vec3(0.85, 0.75, 1.0) * (0.55 + 0.35 * uAll);
+          vec3 hot = vec3(1.0, 0.62, 0.36) * 9.0;      // HDR so only the head blooms
+          gl_FragColor = vec4(body + hot * head, 1.0);
+        }`,
+    });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 600, 0.035, 10, false), tubeMat);
+    scene.add(tube);
+    const tubeHead = glowSprite(new THREE.Color(1, 0.6, 0.35).multiplyScalar(3), 0.45);
+    scene.add(tubeHead);
+
+    // ---------- camera path ----------
+    function sceneCam(i, t) {
+      const [a, b] = SPANS[i], u = clamp((t - a) / (b - a));
+      const p = SCENES[i];
+      return { pos: V(p.x - 0.35 + 0.7 * u, p.y + 0.28 - 0.16 * u, p.z + 8.0 - 0.45 * u), look: V(p.x, p.y + 0.1, p.z) };
+    }
+    const MID = V(14.5, 0.2, -4.8);
+    function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 6.2 + w * 0.6, MID.z + 27 + w * 2.5), look: V(MID.x, MID.y - 0.4, MID.z) }; }
+    const BOUNDS = [3, 6, 9.75], HALF = 0.32;
+    function blendCam(A, B, k) {
+      const pos = A.pos.clone().lerp(B.pos, k), look = A.look.clone().lerp(B.look, k);
+      const arc = Math.sin(Math.PI * k);
+      pos.y += arc * 0.9; pos.z += arc * 2.2; // pull back a little mid-flight
+      return { pos, look };
+    }
+    function camAt(t) {
+      if (t >= 12.3) {
+        const k = expoInOut(prog(t, 12.3, 13.35));
+        return blendCam(sceneCam(3, 12.3), wideCam(prog(t, 13.35, 15)), k);
+      }
+      for (let i = 0; i < 3; i++) {
+        const b = BOUNDS[i];
+        if (t > b - HALF && t < b + HALF) return blendCam(sceneCam(i, b - HALF), sceneCam(i + 1, b + HALF), expoInOut((t - (b - HALF)) / (2 * HALF)));
+      }
+      const i = t < 3 ? 0 : t < 6 ? 1 : t < 9.75 ? 2 : 3;
+      return sceneCam(i, t);
+    }
+
+    // ---------- glass ornaments, kept clear of the camera path and sight lines ----------
+    const ornaments = [];
+    {
+      const rnd = seeded(77);
+      const camSamples = [];
+      for (let t = 0; t <= DURATION; t += 0.04) camSamples.push(camAt(t).pos);
+      const sight = SCENES.map((p, i) => [sceneCam(i, (SPANS[i][0] + SPANS[i][1]) / 2).pos, p]);
+      sight.push([wideCam(0.5).pos, MID]);
+      const segDist = (p, a, b) => { const ab = b.clone().sub(a), t = clamp(p.clone().sub(a).dot(ab) / ab.lengthSq()); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
+      const ok = (p, r) => {
+        if (camSamples.some((c) => c.distanceTo(p) < 2.6 + r)) return false;
+        if (sight.some(([a, b], i) => segDist(p, a, b) < (i === 4 ? 2.2 : 3.0) + r)) return false;
+        if (SCENES.some((s) => Math.abs(p.x - s.x) < 3.4 + r && Math.abs(p.y - s.y) < 2.9 + r && Math.abs(p.z - s.z) < 2.4 + r)) return false;
+        return true;
+      };
+      const place = (r) => { for (let k = 0; k < 400; k++) { const p = V(-8 + rnd() * 46, -5 + rnd() * 10, -20 + rnd() * 24); if (ok(p, r)) return p; } return null; };
+      const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.04, thickness: 1.4, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 620], envMapIntensity: 1.4, specularIntensity: 1 });
+      const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.3 });
+      const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.4 });
+      const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
+      add(new THREE.SphereGeometry(0.75, 48, 32), sphereMat, 0.75, 7);
+      add(new THREE.TorusGeometry(0.7, 0.13, 24, 72), ringMat, 0.85, 5);
+      add(new THREE.IcosahedronGeometry(0.6, 0), icoMat, 0.6, 6);
+      // small glowing spheres
+      const N = 46, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const cols = [[3.5, 1.6, 0.8], [2.4, 1.4, 4], [1.2, 2, 4], [3.5, 1.2, 2.2], [3, 3, 3]];
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < N; i++) {
+        const p = place(0.1) || V(0, -10, -30);
+        const s = 0.6 + rnd() * 1.2;
+        m4.compose(p, new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(i, m4);
+        dots.setColorAt(i, new THREE.Color(...cols[i % cols.length]));
+      }
+      scene.add(dots);
+    }
+
+    // ---------- post: bright pass, blur pyramid, composite ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    const quadScene = new THREE.Scene(); quadScene.add(quad);
+    const fsVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const brightMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uThreshold: { value: 1.15 }, uKnee: { value: 0.6 } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform float uThreshold; uniform float uKnee; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b));
+          float w = clamp((l - uThreshold + uKnee) / (2.0 * uKnee), 0.0, 1.0); w = w * w;
+          gl_FragColor = vec4(c * max(w, step(uThreshold + uKnee, l)) * (l > uThreshold - uKnee ? 1.0 : 0.0), 1.0); }`,
+    });
+    const blurMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+          c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+          c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703;
+          gl_FragColor = vec4(c, 1.0); }`,
+    });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: fsVert, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+
+    // overlay drawn in screen space for the reveal (fixed to the camera)
+    const hud = document.createElement("canvas"); hud.width = W; hud.height = H;
+    const hg = hud.getContext("2d");
+    const hudTex = new THREE.CanvasTexture(hud); // sampled as-is (already display colours)
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex },
+        uBloom: { value: 0.5 }, uCA: { value: 0.0016 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) },
+      },
+      vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uBloom, uCA, uSeed; uniform vec2 uRes; varying vec2 vUv;
+        // Khronos PBR Neutral tone mapping
+        vec3 neutral(vec3 c){
+          const float start = 0.76, desat = 0.15;
+          float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c;
+          const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g);
+        }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec2 dir = vUv - 0.5; float r2 = dot(dir, dir);
+          vec2 off = dir * uCA * (0.4 + 3.0 * r2);
+          vec3 c = vec3(texture2D(tHdr, vUv + off).r, texture2D(tHdr, vUv).g, texture2D(tHdr, vUv - off).b);  // chromatic aberration
+          vec3 bloom = texture2D(tB0, vUv).rgb * 0.55 + texture2D(tB1, vUv).rgb * 0.35 + texture2D(tB2, vUv).rgb * 0.3;
+          c += bloom * uBloom;
+          c = toSRGB(neutral(c));
+          vec4 h = texture2D(tHud, vUv);
+          c = mix(c, h.rgb / max(h.a, 1e-4), h.a);                         // camera-fixed overlay
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.55);   // vignette
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.045;                   // film grain
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    function pass(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); }
+
+    // ---------- STEP 05 · Reveal overlay (12.5–15 s) ----------
+    let hudBlank = true;
+    function drawHud(t) {
+      const r = t - 12.5;
+      if (r < 0.2) { if (!hudBlank) { hg.clearRect(0, 0, W, H); hudTex.needsUpdate = true; hudBlank = true; } return; }
+      hudBlank = false;
+      hg.clearRect(0, 0, W, H);
+      const dim = smooth(prog(r, 0.3, 1.2)) * 0.72;
+      hg.fillStyle = `rgba(6,5,14,${dim})`; hg.fillRect(0, 0, W, H);
+      const k1 = easeOutExpo(prog(r, 0.75, 1.35)), k2 = easeOutExpo(prog(r, 0.95, 1.65)), k3 = easeOutExpo(prog(r, 1.35, 1.95));
+      text(hg, "ONE CONVERSATION", W / 2, 432 - (1 - k1) * 24, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 14, alpha: k1 });
+      // "Idea → App" with an orange arrow
+      hg.save(); hg.globalAlpha = k2; hg.translate(0, (1 - k2) * 40);
+      hg.font = `700 168px ${SANS}`; hg.letterSpacing = "-4px";
+      const a = "Idea ", arrow = "→", b = " App";
+      const wa = hg.measureText(a).width, wr = hg.measureText(arrow).width, wb = hg.measureText(b).width;
+      let x = W / 2 - (wa + wr + wb) / 2;
+      hg.textBaseline = "alphabetic"; hg.textAlign = "left";
+      hg.fillStyle = "#fff"; hg.fillText(a, x, 640); x += wa;
+      hg.fillStyle = ACCENT; hg.fillText(arrow, x, 640); x += wr;
+      hg.fillStyle = "#fff"; hg.fillText(b, x, 640);
+      hg.restore();
+      // small glass capsule badge
+      hg.save(); hg.globalAlpha = k3; hg.translate(0, (1 - k3) * 20);
+      hg.font = `600 34px ${SANS}`; hg.letterSpacing = "0px";
+      const label = "Built with Claude Code", lw = hg.measureText(label).width;
+      const bw = lw + 120, bh = 76, bx = W / 2 - bw / 2, by = 712;
+      rr(hg, bx, by, bw, bh, bh / 2);
+      hg.fillStyle = "rgba(255,255,255,0.12)"; hg.fill();
+      const sh = hg.createLinearGradient(0, by, 0, by + bh); sh.addColorStop(0, "rgba(255,255,255,0.22)"); sh.addColorStop(0.5, "rgba(255,255,255,0.02)");
+      hg.fillStyle = sh; hg.fill();
+      hg.lineWidth = 2.5; hg.strokeStyle = "rgba(255,255,255,0.75)"; hg.stroke();
+      hg.fillStyle = ACCENT; hg.beginPath(); hg.arc(bx + 50, by + bh / 2, 10, 0, Math.PI * 2); hg.fill();
+      hg.fillStyle = "#fff"; hg.textBaseline = "middle"; hg.fillText(label, bx + 78, by + bh / 2 + 2);
+      hg.restore();
+      hudTex.needsUpdate = true;
+    }
+
+    // ---------- one frame, from t alone ----------
+    const look = new THREE.Vector3();
+    function renderAt(tIn) {
+      const t = clamp(tIn, 0, DURATION);
+      // camera
+      const c = camAt(t);
+      camera.position.copy(c.pos); look.copy(c.look); camera.lookAt(look);
+      dome.position.copy(camera.position);
+
+      // UI canvases: each scene runs on its own local time
+      const local = [t - SPANS[0][0], t - SPANS[1][0], t - SPANS[2][0], t - 10];
+      uiLayers.forEach((L, idx) => {
+        if (!L.live && L.drawn) return;
+        let s = 0;
+        for (let i = 0; i < 4; i++) if (groups[i].children.includes(L.mesh) || (i === 3 && phone.children.includes(L.mesh))) s = local[i];
+        L.g.clearRect(0, 0, L.w, L.h);
+        L.draw(L.g, L.w, L.h, s);
+        L.tex.needsUpdate = true;
+        L.drawn = true;
+      });
+
+      // STEP 02: cards breathe apart
+      backCards.forEach(({ mesh, i, base }) => { const k = easeOutExpo(prog(local[1], 0, 0.8)); mesh.position.set(base.x * k, base.y + 0.05 * Math.sin(t * 1.3 + i), base.z * (0.4 + 0.6 * k)); });
+
+      // STEP 03: tiles orbit in a tilted ring around the editor
+      const s3 = local[2];
+      tiles.forEach(({ tile, i }) => {
+        const appear = easeOutBack(prog(s3, 0.3 + i * 0.1, 0.8 + i * 0.1));
+        const th = t * 0.55 + (i / FILES.length) * Math.PI * 2;
+        const p = V(Math.cos(th) * 3.55, 0, Math.sin(th) * 3.0).applyAxisAngle(V(1, 0, 0), 0.32);
+        tile.position.set(p.x, p.y - 0.42, p.z);
+        tile.scale.setScalar(Math.max(0.001, appear));
+        tile.lookAt(camera.position);
+      });
+      const bk = easeOutBack(prog(s3, 2.95, 3.35));
+      badge.mesh.scale.setScalar(Math.max(0.001, bk));
+
+      // STEP 04: phone turns in, then sways; confetti bursts and falls
+      const s4 = local[3];
+      const pin = easeOutExpo(prog(s4, -0.3, 0.7));
+      phone.rotation.set(0.05 * Math.sin(s4 * 0.9), (1 - pin) * 2.6 + Math.sin(s4 * 1.1) * 0.07, (1 - pin) * -0.25);
+      phone.position.set(0, -0.62 - (1 - pin) * 0.8, (1 - pin) * -1.2);
+      const tau = s4 - CONFETTI_AT, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      confettiData.forEach((d, i) => {
+        if (tau <= 0) { m4.makeScale(0, 0, 0); confetti.setMatrixAt(i, m4); return; }
+        const k = (1 - Math.exp(-d.drag * tau)) / d.drag; // drag-damped travel
+        const p = confettiOrigin.clone().addScaledVector(d.v, k); p.y -= 0.5 * 4.2 * tau * tau;
+        e.set(d.spin.x * tau, d.spin.y * tau, d.spin.z * tau); q.setFromEuler(e);
+        const sc = 1 - prog(tau, 2.2, 2.9);
+        m4.compose(p, q, V(sc, sc, sc)); confetti.setMatrixAt(i, m4);
+      });
+      confetti.instanceMatrix.needsUpdate = true;
+
+      // HDR glows
+      glows.forEach((gl) => { gl.sprite.material.opacity = gl.at(t); gl.sprite.visible = gl.sprite.material.opacity > 0.001; });
+
+      // connecting tube: grows with the story, head glows
+      const p = clamp(t / 12.6);
+      tubeMat.uniforms.uProgress.value = p;
+      tubeMat.uniforms.uAll.value = prog(t, 12.6, 13.6);
+      tubeHead.position.copy(tubeCurve.getPointAt(Math.max(0.0001, p)));
+      tubeHead.material.opacity = 1 - prog(t, 12.6, 13.4);
+
+      // ornaments drift slowly
+      ornaments.forEach((o) => { o.m.position.set(o.base.x, o.base.y + Math.sin(t * 0.6 + o.ph) * 0.18, o.base.z); o.m.rotation.x += 0; o.m.rotation.set(o.rs.x * t + o.ph, o.rs.y * t, o.rs.z * t); });
+
+      drawHud(t);
+
+      // render: scene -> HDR (MSAA) -> bloom pyramid -> composite
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
+      bloomLevels.forEach((L, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = bloomLevels[i - 1].a.texture; pass(copyMat, L.a); }
+        const w = L.a.width, h = L.a.height;
+        blurMat.uniforms.tSrc.value = L.a.texture; blurMat.uniforms.uDir.value.set(1 / w, 0); pass(blurMat, L.b);
+        blurMat.uniforms.tSrc.value = L.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / h); pass(blurMat, L.a);
+      });
+      finalMat.uniforms.tHdr.value = hdrRT.texture;
+      finalMat.uniforms.tB0.value = bloomLevels[0].a.texture;
+      finalMat.uniforms.tB1.value = bloomLevels[1].a.texture;
+      finalMat.uniforms.tB2.value = bloomLevels[2].a.texture;
+      finalMat.uniforms.uSeed.value = Math.round(t * FPS) * 7.13 % 1000;
+      pass(finalMat, null);
+    }
+
+    // ---------- start: fonts first, then play (or hold one frame with ?t=) ----------
+    window.renderAt = renderAt;
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try {
+        await Promise.race([
+          Promise.all([
+            document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`),
+          ]),
+          new Promise((r) => setTimeout(r, 3000)),
+        ]);
+      } catch (e) { /* system fonts are fine */ }
+      uiLayers.forEach((L) => (L.drawn = false));
+      // warm-up: visit every scene once so shaders, textures and transmission buffers exist
+      // before the first real frame; after this, the same t always gives the same pixels
+      for (const wt of [1.5, 4.5, 8.5, 11.9, 14.5, 0]) renderAt(wt);
+      renderAt(0);
+    })();
+
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null;
+    window.ready.then(() => {
+      if (fixed !== null) { renderAt(fixed); return; }
+      const tick = (now) => {
+        if (last !== null && playing) clockT = (clockT + (now - last) / 1000) % DURATION;
+        last = now;
+        renderAt(clockT);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    canvas.addEventListener("click", () => (playing = !playing));
+    addEventListener("keydown", (e) => {
+      if (e.code === "Space") { e.preventDefault(); playing = !playing; }
+      if (e.code === "ArrowRight") { playing = false; clockT = Math.min(DURATION, clockT + 1 / FPS); renderAt(clockT); }
+      if (e.code === "ArrowLeft") { playing = false; clockT = Math.max(0, clockT - 1 / FPS); renderAt(clockT); }
+    });
+  </script>
+</body>
+</html>
