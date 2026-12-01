@@ -38,6 +38,8 @@
     .view-btn svg { width: 20px; height: 20px; flex: none; }
     .view-btn.hide { opacity: 0; pointer-events: none; }
     body.idle { cursor: none; }
+    #space { touch-action: none; cursor: grab; }
+    #space.dragging { cursor: grabbing; }
     #space {
       position: fixed;
       inset: 0;
@@ -433,6 +435,60 @@
       tailMat.uniforms.uMax.value = v === "comet" ? 28 : 90;
     }
     setView(view);
+
+    // ---------- Swipe to move in 3D ----------
+    // Outside view: drag orbits the camera around the text (with inertia), pinch or wheel zooms,
+    // double-tap resets. Comet view: drag turns the camera's head, which springs back on release.
+    const user = { yaw: 0, pitch: 0, vyaw: 0, vpitch: 0, zoom: 1, lookX: 0, lookY: 0, reset: false };
+    const pointers = new Map();
+    let pinchDist = 0;
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const spanOf = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) pinchDist = spanOf();
+      user.vyaw = user.vpitch = 0;
+      user.reset = false;
+      canvas.classList.add("dragging");
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX; p.y = e.clientY;
+      if (pointers.size === 2) { // pinch zoom
+        const d = spanOf();
+        if (pinchDist > 0) user.zoom = clamp(user.zoom * (pinchDist / d), 0.45, 2.2);
+        pinchDist = d;
+        return;
+      }
+      const k = 2.3 / Math.max(innerHeight, 320); // radians per pixel
+      if (view === "comet") {
+        user.lookX = clamp(user.lookX + dx * k, -1.4, 1.4);
+        user.lookY = clamp(user.lookY + dy * k, -0.9, 0.9);
+      } else {
+        user.vyaw = -dx * k; user.vpitch = dy * k;
+        user.yaw += user.vyaw;
+        user.pitch = clamp(user.pitch + user.vpitch, -1.05, 1.05);
+      }
+    });
+    const release = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchDist = 0;
+      if (pointers.size === 0) canvas.classList.remove("dragging");
+    };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); user.zoom = clamp(user.zoom * (1 + e.deltaY * 0.0012), 0.45, 2.2); }, { passive: false });
+    canvas.addEventListener("dblclick", () => { user.reset = true; });
+    let lastTap = 0;
+    canvas.addEventListener("touchend", () => { const now = performance.now(); if (now - lastTap < 300) user.reset = true; lastTap = now; });
+
+    const orbitCam = new THREE.Vector3(), camOffset = new THREE.Vector3(), baseQ = new THREE.Quaternion(), lookQ = new THREE.Quaternion(), lookE = new THREE.Euler(0, 0, 0, "YXZ");
+    const AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0);
+    const toCam = new THREE.Vector3(), camRight = new THREE.Vector3();
+    orbitCam.copy(CAM_HOME);
     window.addEventListener("keydown", (e) => { if (e.key === "c" || e.key === "C") setView(view === "comet" ? "orbit" : "comet"); });
     viewBtn.addEventListener("click", () => { setView(view === "comet" ? "orbit" : "comet"); wake(); });
 
@@ -472,8 +528,11 @@
           orbitPos(M_LEAVE, leaveP0);
           const v = orbitPos(M_LEAVE + 0.01, new THREE.Vector3()).sub(leaveP0).normalize();
           leaveP1.copy(leaveP0).addScaledVector(v, 260);
-          leaveP2.copy(CAM_HOME).add(new THREE.Vector3(-70, -10, -260));
-          leaveP3.copy(CAM_HOME).add(new THREE.Vector3(-150, -40, 260)); // ends behind the camera
+          // aim past the outside camera wherever the viewer has turned it
+          toCam.copy(orbitCam).sub(CENTER).normalize();
+          camRight.crossVectors(AY, toCam).normalize();
+          leaveP2.copy(orbitCam).addScaledVector(toCam, -260).addScaledVector(camRight, -70).addScaledVector(AY, -10);
+          leaveP3.copy(orbitCam).addScaledVector(toCam, 260).addScaledVector(camRight, -150).addScaledVector(AY, -40); // ends behind the camera
         }
         const s = (lt - ORBIT_TIME) / ESCAPE_TIME;
         bezier(Math.pow(s, 1.7), leaveP0, leaveP1, leaveP2, leaveP3, head); // speeds up as it nears
@@ -512,6 +571,24 @@
       const on = tiltActive();
       steer.x += ((on ? tilt.x : 0) - steer.x) * 0.08;
       steer.y += ((on ? tilt.y : 0) - steer.y) * 0.08;
+      // swipe state: inertia while released, head springs back, double-tap eases home
+      if (pointers.size === 0) {
+        user.yaw += user.vyaw;
+        user.pitch = clamp(user.pitch + user.vpitch, -1.05, 1.05);
+        user.vyaw *= 0.94; user.vpitch *= 0.94;
+        user.lookX *= 0.93; user.lookY *= 0.93;
+      }
+      if (user.reset) {
+        user.yaw *= 0.9; user.pitch *= 0.9; user.zoom += (1 - user.zoom) * 0.1;
+        if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) < 0.002) user.reset = false;
+      }
+      // outside camera: home offset + drift + tilt, then turned by the viewer's swipe
+      camOffset.copy(CAM_HOME).sub(CENTER).multiplyScalar(user.zoom);
+      camOffset.x += Math.sin(t * 0.21) * 30 + steer.x * 140;
+      camOffset.y += Math.sin(t * 0.29) * 18 - steer.y * 100;
+      camOffset.applyAxisAngle(AX, -user.pitch).applyAxisAngle(AY, user.yaw);
+      orbitCam.copy(CENTER).add(camOffset);
+
       if (view === "comet") {
         // ride just behind and above the nucleus, looking where it is heading,
         // turned a little toward the text so the letters stay in the shot
@@ -529,20 +606,21 @@
         else camera.position.lerp(camGoal, 0.35);
         aim.position.copy(camera.position);
         aim.lookAt(lookTarget);
-        if (snapCam) camera.quaternion.copy(aim.quaternion);
-        else camera.quaternion.slerp(aim.quaternion, 0.08);
+        if (snapCam) baseQ.copy(aim.quaternion);
+        else baseQ.slerp(aim.quaternion, 0.08);
+        // the viewer's swipe turns the head on top of where the comet is looking
+        lookQ.setFromEuler(lookE.set(user.lookY, user.lookX, 0));
+        camera.quaternion.copy(baseQ).multiply(lookQ);
         snapCam = false;
         // hide the jump back to the start of the orbit between comets
         fade.style.opacity = String(1 - visible);
         if (visible === 0) snapCam = true;
       } else {
         fade.style.opacity = "0";
-        const near = Math.max(0, 1 - head.distanceTo(CAM_HOME) / 260) * visible;
-        camera.position.set(
-          CAM_HOME.x + Math.sin(t * 0.21) * 30 + steer.x * 140 + (Math.random() - 0.5) * near * 3,
-          CAM_HOME.y + Math.sin(t * 0.29) * 18 - steer.y * 100 + (Math.random() - 0.5) * near * 3,
-          CAM_HOME.z
-        );
+        const near = Math.max(0, 1 - head.distanceTo(orbitCam) / 260) * visible;
+        camera.position.copy(orbitCam);
+        camera.position.x += (Math.random() - 0.5) * near * 3;
+        camera.position.y += (Math.random() - 0.5) * near * 3;
         camera.lookAt(CENTER.x + steer.x * 120, CENTER.y - steer.y * 90, CENTER.z);
       }
       bgStars.material.uniforms.uTime.value = t;
