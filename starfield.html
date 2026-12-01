@@ -207,6 +207,50 @@
     core.scale.set(900, 900, 1);
     scene.add(core);
 
+    // ---------- Phone tilt (device orientation) ----------
+    // tilt.x / tilt.y are -1..1 relative to how the phone was held when it started.
+    const tilt = { x: 0, y: 0, last: -Infinity };
+    let tiltBase = null;
+    function onOrient(e) {
+      if (e.beta == null || e.gamma == null) return;
+      const angle = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      let x = e.gamma, y = e.beta; // portrait
+      if (angle === 90) { x = e.beta; y = -e.gamma; }
+      else if (angle === -90 || angle === 270) { x = -e.beta; y = e.gamma; }
+      else if (angle === 180) { x = -e.gamma; y = -e.beta; }
+      if (!tiltBase) tiltBase = { x, y };
+      // let the resting position re-centre slowly, so a new grip becomes "level"
+      tiltBase.x += (x - tiltBase.x) * 0.004;
+      tiltBase.y += (y - tiltBase.y) * 0.004;
+      tilt.x = Math.max(-1, Math.min(1, (x - tiltBase.x) / 25));
+      tilt.y = Math.max(-1, Math.min(1, (y - tiltBase.y) / 25));
+      tilt.last = performance.now();
+    }
+    const tiltActive = () => performance.now() - tilt.last < 1000;
+    window.addEventListener("orientationchange", () => (tiltBase = null));
+    {
+      // listen right away (Android and most browsers just work);
+      // only if no reading arrives, ask for the one tap iOS needs
+      const D = window.DeviceOrientationEvent;
+      if (D) window.addEventListener("deviceorientation", onOrient);
+      const isTouch = matchMedia("(pointer: coarse)").matches;
+      if (D && typeof D.requestPermission === "function" && isTouch) {
+        setTimeout(() => {
+          if (tilt.last > -Infinity) return;
+          const hint = document.createElement("div");
+          hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
+          hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
+          document.body.appendChild(hint);
+          window.addEventListener("pointerdown", () => {
+            D.requestPermission().catch(() => {}).finally(() => {
+              hint.style.opacity = "0";
+              setTimeout(() => hint.remove(), 600);
+            });
+          }, { once: true });
+        }, 1000);
+      }
+    }
+
     // ---------- Resize ----------
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -224,6 +268,7 @@
 
     // ---------- Loop ----------
     const clock = new THREE.Clock();
+    const steer = { x: 0, y: 0 };
     function animate() {
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
@@ -246,9 +291,13 @@
       lineMat.opacity = 0.55 + w * 0.45;
 
       // camera: gentle drift and roll, lens widens at warp
-      camera.position.x = Math.sin(t * 0.23) * 40;
-      camera.position.y = Math.sin(t * 0.31) * 28;
-      camera.lookAt(Math.sin(t * 0.17) * 60, Math.cos(t * 0.13) * 40, -1000);
+      // phone tilt steers the view; eased so the sensor jitter never shows
+      const on = tiltActive();
+      steer.x += ((on ? tilt.x : 0) - steer.x) * 0.08;
+      steer.y += ((on ? tilt.y : 0) - steer.y) * 0.08;
+      camera.position.x = Math.sin(t * 0.23) * 40 + steer.x * 160;
+      camera.position.y = Math.sin(t * 0.31) * 28 - steer.y * 120;
+      camera.lookAt(Math.sin(t * 0.17) * 60 + steer.x * 420, Math.cos(t * 0.13) * 40 - steer.y * 320, -1000);
       camera.rotation.z += t * 0.03 + Math.sin(t * 0.4) * 0.05;
       camera.fov = 60 + w * 28;
       camera.updateProjectionMatrix();
