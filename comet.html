@@ -23,6 +23,7 @@
 </head>
 <body>
   <canvas id="space"></canvas>
+  <div id="fade" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none"></div>
 
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -107,7 +108,7 @@
 
     // keep the whole ring in frame on any screen shape (phones in portrait sit further back)
     function fitCamera() {
-      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+      const halfFov = THREE.MathUtils.degToRad(55 / 2); // orbit-view lens, whatever view is active
       const z = Math.max(470, (A + 50) / (Math.tan(halfFov) * camera.aspect));
       CAM_HOME.set(0, 70, z);
     }
@@ -218,15 +219,15 @@
     tailGeo.setAttribute("aSize", new THREE.BufferAttribute(P.size, 1));
     tailGeo.setAttribute("aAlpha", new THREE.BufferAttribute(P.alpha, 1));
     const tailMat = new THREE.ShaderMaterial({
-      uniforms: { uTex: { value: dotTex }, uPR: { value: renderer.getPixelRatio() }, uScale: { value: window.innerHeight / 2 } },
+      uniforms: { uTex: { value: dotTex }, uPR: { value: renderer.getPixelRatio() }, uScale: { value: window.innerHeight / 2 }, uMax: { value: 90 } },
       vertexShader: `
         attribute float aSize; attribute float aAlpha;
-        uniform float uPR; uniform float uScale;
+        uniform float uPR; uniform float uScale; uniform float uMax;
         varying vec3 vColor; varying float vA;
         void main() {
           vColor = color; vA = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * uPR * uScale / -mv.z, 0.0, 90.0 * uPR);
+          gl_PointSize = clamp(aSize * uPR * uScale / -mv.z, 0.0, uMax * uPR);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
@@ -378,6 +379,23 @@
     const clock = new THREE.Clock();
     // ?t=12 starts the story 12 seconds in (handy for recording one moment)
     const T0 = Number(new URLSearchParams(location.search).get("t")) || 0;
+
+    // ---------- View: "orbit" (watch from outside) or "comet" (camera rides on the comet) ----------
+    // ?view=comet or #comet opens in comet view; the C key switches between the two.
+    let view = new URLSearchParams(location.search).get("view") === "comet" || location.hash === "#comet" ? "comet" : "orbit";
+    const fade = document.getElementById("fade");
+    const lookDir = new THREE.Vector3(1, 0, 0), lookTarget = new THREE.Vector3(), camGoal = new THREE.Vector3(), outward = new THREE.Vector3();
+    const aim = new THREE.Camera(); // a camera, so lookAt points its -Z (the lens) at the target
+    let snapCam = true;
+    function setView(v) {
+      view = v;
+      snapCam = true;
+      camera.fov = v === "comet" ? 72 : 55;
+      camera.updateProjectionMatrix();
+      tailMat.uniforms.uMax.value = v === "comet" ? 28 : 90;
+    }
+    setView(view);
+    window.addEventListener("keydown", (e) => { if (e.key === "c" || e.key === "C") setView(view === "comet" ? "orbit" : "comet"); });
     const steer = { x: 0, y: 0 };
     let first = true;
 
@@ -417,16 +435,17 @@
       updateParticles(dt);
 
       nucleus.position.copy(head); coma.position.copy(head); comaOuter.position.copy(head);
-      nucleus.scale.setScalar(11 * brightness);
-      coma.scale.setScalar(38 * brightness);
-      comaOuter.scale.setScalar(110 * brightness);
+      const headScale = view === "comet" ? 0.35 : 1;
+      nucleus.scale.setScalar(11 * brightness * headScale);
+      coma.scale.setScalar(38 * brightness * headScale);
+      comaOuter.scale.setScalar(110 * brightness * headScale);
       nucleus.material.opacity = visible;
       coma.material.opacity = 0.75 * visible;
       comaOuter.material.opacity = 0.35 * visible;
 
       // orbit guide shows only while orbiting
       const guide = lt < ORBIT_TIME ? Math.min(1, lt / 2) * (1 - Math.max(0, (lt - ORBIT_TIME + 1.5) / 1.5)) : 0;
-      orbitLine.material.opacity = 0.16 * guide;
+      orbitLine.material.opacity = view === "comet" ? 0 : 0.16 * guide;
       // text floats and sways so its depth reads; the comet lights it up as it passes
       textMesh.rotation.y = Math.sin(t * 0.35) * 0.32;
       textMesh.rotation.x = Math.sin(t * 0.27) * 0.08;
@@ -439,13 +458,39 @@
       const on = tiltActive();
       steer.x += ((on ? tilt.x : 0) - steer.x) * 0.08;
       steer.y += ((on ? tilt.y : 0) - steer.y) * 0.08;
-      const near = Math.max(0, 1 - head.distanceTo(CAM_HOME) / 260) * visible;
-      camera.position.set(
-        CAM_HOME.x + Math.sin(t * 0.21) * 30 + steer.x * 140 + (Math.random() - 0.5) * near * 3,
-        CAM_HOME.y + Math.sin(t * 0.29) * 18 - steer.y * 100 + (Math.random() - 0.5) * near * 3,
-        CAM_HOME.z
-      );
-      camera.lookAt(CENTER.x + steer.x * 120, CENTER.y - steer.y * 90, CENTER.z);
+      if (view === "comet") {
+        // ride just behind and above the nucleus, looking where it is heading,
+        // turned a little toward the text so the letters stay in the shot
+        if (headVel.lengthSq() > 1) lookDir.copy(headVel).normalize();
+        // sit behind the nucleus and a little outside the ring, so the comet's head
+        // shows in the lower frame with the text beyond it
+        outward.copy(head).sub(CENTER).setY(0).normalize();
+        camGoal.copy(head).addScaledVector(lookDir, -38).addScaledVector(outward, 22);
+        camGoal.y += 16;
+        lookTarget.copy(head).addScaledVector(lookDir, 160);
+        lookTarget.lerp(CENTER, 0.62);
+        lookTarget.x += steer.x * 120;
+        lookTarget.y -= steer.y * 90;
+        if (snapCam) camera.position.copy(camGoal);
+        else camera.position.lerp(camGoal, 0.35);
+        aim.position.copy(camera.position);
+        aim.lookAt(lookTarget);
+        if (snapCam) camera.quaternion.copy(aim.quaternion);
+        else camera.quaternion.slerp(aim.quaternion, 0.08);
+        snapCam = false;
+        // hide the jump back to the start of the orbit between comets
+        fade.style.opacity = String(1 - visible);
+        if (visible === 0) snapCam = true;
+      } else {
+        fade.style.opacity = "0";
+        const near = Math.max(0, 1 - head.distanceTo(CAM_HOME) / 260) * visible;
+        camera.position.set(
+          CAM_HOME.x + Math.sin(t * 0.21) * 30 + steer.x * 140 + (Math.random() - 0.5) * near * 3,
+          CAM_HOME.y + Math.sin(t * 0.29) * 18 - steer.y * 100 + (Math.random() - 0.5) * near * 3,
+          CAM_HOME.z
+        );
+        camera.lookAt(CENTER.x + steer.x * 120, CENTER.y - steer.y * 90, CENTER.z);
+      }
       bgStars.material.uniforms.uTime.value = t;
 
       renderer.render(scene, camera);
