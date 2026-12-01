@@ -37,8 +37,9 @@
     const PERIOD = 6.5;         // seconds per lap
     const LAPS = 2.5;           // laps before the comet breaks away
     const ESCAPE_TIME = 3.2;    // seconds from leaving the orbit to passing the camera
-    const GAP = 1.6;            // dark pause before the next comet arrives
-    const MAX_PARTICLES = 14000;
+    const GAP = 2.4;            // dark pause before the next comet arrives
+    const TAIL = 2.0;           // tail length multiplier (1 = short, 3 = very long)
+    const MAX_PARTICLES = 26000;
 
     const canvas = document.getElementById("space");
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -189,17 +190,17 @@
         const spread = new THREE.Vector3().randomDirection();
         let vx, vy, vz;
         if (ion) { // fast, straight, always pointing away from the sun
-          const s = 70 + Math.random() * 50;
+          const s = (70 + Math.random() * 50) * Math.sqrt(TAIL);
           vx = away.x * s + spread.x * 3; vy = away.y * s + spread.y * 3; vz = away.z * s + spread.z * 3;
         } else { // slow, lags behind the comet, so it curves along the path
-          const s = 6 + Math.random() * 12;
+          const s = (6 + Math.random() * 12) * Math.sqrt(TAIL);
           vx = away.x * s - headVel.x * 0.12 + spread.x * 5;
           vy = away.y * s - headVel.y * 0.12 + spread.y * 5;
           vz = away.z * s - headVel.z * 0.12 + spread.z * 5;
         }
         P.vel.set([vx, vy, vz], i * 3);
         P.age[i] = 0;
-        P.life[i] = ion ? 1.2 + Math.random() * 1.0 : 2.6 + Math.random() * 2.2;
+        P.life[i] = (ion ? 1.2 + Math.random() * 1.0 : 2.6 + Math.random() * 2.2) * Math.sqrt(TAIL);
         P.size[i] = (ion ? 10 : 12) + Math.random() * 12;
         const c = ion ? ION.clone().lerp(ION2, Math.random()) : DUST.clone().lerp(DUST2, Math.random());
         P.col.set([c.r, c.g, c.b], i * 3);
@@ -212,7 +213,7 @@
         if (k >= 1) { P.alpha[i] = 0; continue; }
         const o = i * 3;
         P.pos[o] += P.vel[o] * dt; P.pos[o + 1] += P.vel[o + 1] * dt; P.pos[o + 2] += P.vel[o + 2] * dt;
-        P.alpha[i] = (1 - k) * (1 - k * 0.5) * Math.min(1, P.age[i] * 12);
+        P.alpha[i] = (1 - k) * (1 - k * 0.3) * Math.min(1, P.age[i] * 12);
       }
       tailGeo.attributes.position.needsUpdate = true;
       tailGeo.attributes.aAlpha.needsUpdate = true;
