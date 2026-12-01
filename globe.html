@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glass Globe</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #eaf4ff;
+      --muted: rgba(190, 220, 255, 0.62);
+      --cyan: #8fd8ff;
+      --amber: #ffb35c;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #01050d; color: var(--ink); font-family: Inter, system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; }
+    #space { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+    #space.dragging { cursor: grabbing; }
+
+    /* city labels follow the globe */
+    #labels { position: fixed; inset: 0; pointer-events: none; }
+    .label {
+      position: absolute; left: 0; top: 0;
+      font: 500 11px/1 var(--mono); letter-spacing: 0.22em; text-transform: uppercase;
+      color: var(--cyan); text-shadow: 0 0 8px rgba(80, 180, 255, 0.8);
+      white-space: nowrap; transition: opacity .25s; will-change: transform;
+    }
+    .label.hub { color: var(--amber); text-shadow: 0 0 10px rgba(255, 160, 60, 0.9); }
+
+    /* HUD */
+    .hud { position: fixed; pointer-events: none; font: 500 12px/1.4 var(--mono); letter-spacing: 0.24em; text-transform: uppercase; color: var(--muted); }
+    .hud.tl { top: max(20px, env(safe-area-inset-top)); left: max(20px, env(safe-area-inset-left)); }
+    .hud.tr { top: max(20px, env(safe-area-inset-top)); right: max(20px, env(safe-area-inset-right)); text-align: right; }
+    .hud .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); margin-right: 10px; animation: blink 1.4s steps(1) infinite; }
+    .hud .live { color: var(--cyan); opacity: 0.7; }
+    @keyframes blink { 50% { opacity: 0.2; } }
+    .bracket { position: fixed; width: 28px; height: 28px; border: 1.5px solid rgba(143, 216, 255, 0.45); pointer-events: none; }
+    .bracket.a { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); border-left: 0; border-bottom: 0; }
+    .bracket.b { bottom: max(12px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); border-right: 0; border-top: 0; }
+
+    .headline {
+      position: fixed; left: max(5vw, 20px); top: 34%;
+      max-width: 520px; pointer-events: none;
+      font-weight: 700; font-size: clamp(30px, 4.4vw, 60px); line-height: 1.05; letter-spacing: -0.03em;
+    }
+    .headline span { display: block; }
+    .headline .l1 { color: rgba(234, 244, 255, 0.92); }
+    .headline .l2 { background: linear-gradient(90deg, #9fe0ff, #5c9dff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+    /* glass panel */
+    .panel {
+      position: fixed; left: max(5vw, 20px); bottom: max(5vh, 24px);
+      width: min(340px, calc(100vw - 40px));
+      padding: 18px 20px; border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(160, 215, 255, 0.25);
+      backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%);
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .panel h2 { margin: 0 0 12px; font: 500 11px/1 var(--mono); letter-spacing: 0.24em; text-transform: uppercase; color: var(--muted); }
+    .route { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid rgba(160, 215, 255, 0.12); }
+    .route:first-of-type { border-top: 0; }
+    .route b { font-weight: 600; font-size: 14px; }
+    .route .ms { font: 500 14px/1 var(--mono); color: var(--cyan); font-variant-numeric: tabular-nums; }
+    .route .bar { grid-column: 1 / -1; height: 3px; border-radius: 3px; background: rgba(143, 216, 255, 0.15); overflow: hidden; }
+    .route .bar i { display: block; height: 100%; background: linear-gradient(90deg, #5c9dff, #9fe0ff); border-radius: 3px; transition: width .6s; }
+
+    /* phones: globe on top, headline, then a compact glass card */
+    @media (max-width: 760px) {
+      .headline { top: auto; bottom: calc(max(3vh, 16px) + 196px); font-size: clamp(26px, 7.6vw, 36px); }
+      .panel { bottom: max(3vh, 16px); padding: 14px 18px; }
+      .route:nth-of-type(n + 4) { display: none; }
+      .hud { font-size: 10px; letter-spacing: 0.18em; }
+    }
+    @media (max-width: 760px) and (max-height: 640px) { .panel { display: none; } .headline { bottom: 28px; } }
+  </style>
+</head>
+<body>
+  <canvas id="space"></canvas>
+  <div id="labels"></div>
+
+  <div class="hud tl"><span class="dot"></span>Transmitting a message</div>
+  <div class="hud tr"><div id="timer">T+00.000s</div><div class="live">Live</div></div>
+  <div class="bracket a"></div>
+  <div class="bracket b"></div>
+
+  <div class="headline"><span class="l1">Sent once.</span><span class="l2">Everywhere in ms.</span></div>
+
+  <section class="panel" aria-label="Route latency">
+    <h2>Seoul hub · latency</h2>
+    <div id="routes"></div>
+  </section>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    // ---------- Settings ----------
+    const SPIN = 0.08;          // auto rotation (radians per second)
+    const TILT = 0.38;          // axial tilt toward the camera
+    const DOT_STEP = 0.85;      // degrees between land dots
+
+    // Land mask: Natural Earth 1:50m land (public domain, via world-atlas), rasterised to
+    // 480 x 240 cells (0.75 degrees), 1 bit per cell, row-major from the north-west corner.
+    const LAND_W = 480, LAND_H = 240;
+    const LAND = Uint8Array.from(atob("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOD9fwIAAOz///8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4PX//x/85vH//wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//n4H////////n/wAAAAAAAAAAAAAAWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB94MT/D///////////AwAAAAAAAAAAAHAMgAcAAAAA8AMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIj/7/v/Af7///////+fAQAAAABg/w8AAAAAAAAAAAAA3BsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAD4H/8fwP////////8/AAAAAADfAwAAAAAAAAAAAAAAwJ8FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+8Ofh+v+P//////////9PAAAAAICGOwAAAAAAAAAAAAAAAOAPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeCAAP2P8AvP////////8PAAAAAADw8AAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJ8AAIAH/v8A+P////////9PAAAAAABgAAAAAAAAAAAOAAAAAIB/AAAAAAAAAAAAAAAAAAAAAAAAAAAA4ODDYDtwAAAAYID///////8/AAAAAAAAAAAAAAAAAP4DAAAAwPj/PwAAAAABAAAAAAAAAAAAAAAAAAAAAPj+Jzzn/z8AAAD8//////8/AAAAAAAAAAAAAAAA4AMAACDA/////wAAAID/OQAAAAAAAAAAAAAAAAAAAAAPAACB/R8AAADg//////8/AAAAAAAAAAAAAAAA/AAAAAD4////DwAAAAAAAAAAAAAAAAAAAAAAAAAA/B8AABT+AAAAAADg//////8fAAAAAAAAAAAAAAAAHwAAAAD4////DQAAAAAwAAAAAAAAAAAAAAAAAAAA/O8ACxw+3v8DAADA//////cBAAAAAAAAAAAAAACABwBgAPj3///f/3/gDwAAAAAAAAAAAAAAAAAAAAAA/v1/D38Gny8PAADA/////z8CAAAAAAAAAAAAAADAAwDwkfP/////////CwD8BQAAAAAAAAAAAAAAAAAAePj/HxgHv/8vAADA+v////8DAAAAAAAAAAAAAADgAwD43P//////////DwH8/wAAAAAAAAAAwBsAAAAAAPz/H4AP/v9/AwAA9P///z8HAAAAAAAAACoAAACADwD++f//////////v////+cPAABAAAAA//8/AABgAPD//4Ef4H//LwCA/f////cBAAAAAAAA7r0AAAAAwAD8/b////////////////8fAAAAAADA////f9D9+uD//2D5wIP6fwAA8////38AAAAAAACA//8fAAACAD74/f////////////////////B//P8DAAAAAAAAAADh+D+HOPA/4P//CQAAAPD///////8fAAAA+P8/nwAMhAAAAAAAAAAAAAAAAAAAAAAA4P8PAAAAAAAAAMDvgD8BDPhBgP7/AQAA4P////////8PAAAAwMcDAAAADAAAAAAAAAAAAAAAAAAAAAAAgP4/AAAAAAAAAAAAAQAAAPh/AOD/AAAA+P////////8HAAAAgOcAAAAABwAAAAAAAAAAAAAAAAAAAAAAgODnAQAAAAAAAAAAAAAAMP8fQMD/AAAg/P/96/////8BAADgwAQAAADAAAAAAAAAAAAAAAAAAAAAAAAAAvAAAAAAAAAAAAAAAAAAkv8/4Pn/AQCQ//8I4P////8AwAHAHwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAH8////////////////7wH//wAA/P8DAAD/PwAAAMD/D/4/xv////////////////////////////9rAAAA/v//////////////4weA/wEA+P8DAAD4BwAAAOD/D///+P////////////////////////////8/ACiA//////////////9/QIAA3wEA8P8BAAAAAAAAAPT/w/////////////////////////////////9/AADw//////////////8fAAMAeAAA4H8AAAAAAAAAAPz/8P//////////////////////////////8/9/AAD4//////////////8HACD/AAAAwP8AAAAAAAAAAP9/4P/////////////////////////////f+f8BAADw/3////////////8HAAD/AQAAgH8AAAAAAAAAQPx/4P////////////////////////////9g/D8AAAB0/9/T//////////8DAAD/JwAAADAAAAAAAABAgP7/xMf//////////////////////////38AXwQAAAAA/8cAwP////////8DAAD/BwYAAAAAAAAAAAAAgP//AeD/////////////////////////fz/AAwAAAAAAqw8AAP////////8DAID/Fw8AAAAAAAAAAAAIgI9/wP////////////////////////8fAADgBQAAAAAAwBMAAPT///////8PAAD+/x8AAAAAAAAAAAAGAIY/AP7///////////////////////8PAAD4AAAAAAAAYAwAAMj///////8fAAD8/z8AAAAAAAAAAIAfACA/Yf7///////////////////////8DAAD+AQAAAAAAGAAAADD/////////AwD8/x8AAAAAAAAAAAAfADA+8P////////////////////////8AAAD/AwAAAAAADQEAAED+////////DwD+/38AAAAAAAAAAAAcALgH8P///////////////////////38AAAD/AAAAAADAAAAAAMD6/////////wP///8BAAAAAAAAAKA+ADgA8P///////////////////////58AAID/IAAAAAAAAAAAAAD8/////////8P///8HAAAAAAAAAOB4ADDA/f///////////////////////z8AAAA/AAAAAAACAAAAAID8/////////4P//38WAAAAAAAAAPjwAPz//////////////////////////39OAAAfAAAAAAAAAAAAAADw/////////4////8/AAAAAAAAAPj4wv////////////////////////////9vAAAHAEAAgAEAAAAAAADA/////////4////8/AAAAAAAAADj8w/////////////////////////////9/AAAGAAAAAAAAAAAAAADA/////////9////8nAAAAAAAAAADw0f////////////////////////////9vAAACAAAAAAAAAAAAAAAg/f////////////8RAAAAAAAAAAAE/P/////////////////////////////nAAAAAAAAAAAAAAAAAACA/f//////////fwQoAAAAAAAAAAAA/v/////////////////////////////HAAAAAAAAAAAAAAAAAAAA9///////////nyP4AQAAAAAAAADA//////////////////////////////9nAQAAAAAAAAAAAAAAAAAA8P//////////9wP8AQAAAAAAAAD8//////////////////////////////8nAAAAAAAAAAAAAAAAAAAA/P//////////+wOaAQAAAAAAAADw//////////////////////////////8jAAAAAAAAAAAAAAAAAAAA+P///////////wUAAAAAAAAAAADg////////8f+n//////////////////9hAAQAAAAAAAAAAAAAAAAA+P///////////9cAAAAAAAAAAADA//////85+P+B//////////////////8gAAEAAAAAAAAAAAAAAAAA+P/////////f/zsAAAAAAAAAAADA///8//94/X+g/////////////////38AAAAAAAAAAAAAAAAAAAAA+P//////////PwcAAAAAAAAAAADA///w/z8g+D/4/////////////////z9gAAAAAAAAAAAAAAAAAAAA/P//////////BwMAAAAAAAAAAADA/8fh/z8A8H/w/////////////////x/gAwAAAAAAAAAAAAAAAAAA/P//////////AwAAAAAAAAAAAPD/D8DD/x8AwH/g/////////////////wf4AwAAAAAAAAAAAAAAAAAA/P//////////AQAAAAAAAAAAAPD/D5gH/h8AgP/A////////////////PwBEAAAAAAAAAAAAAAAAAAAA+P//////////AwAAAAAAAAAAAPD/DwAe/D/4gP9B////////////////HwAAAAAAAAAAAAAAAAAAAAAA/P////////9/AAAAAAAAAAAAAPD/ARB4/Jz///8D/v//////////////HwAYAAAAAAAAAAAAAAAAAAAA/P////////8fAAAAAAAAAAAAAPD/ABgwPfz////D///////////////4BwAYAAAAAAAAAAAAAAAAAAAA+P////////8bAAAAAAAAAAAAAPD/ABhgePD///+D/////////////3+EAwAYAAAAAAAAAAAAAAAAAAAA+P////////8LAAAAAAAAAAAAAPD/AAAg+PD///8B/////////////x+ABwAcAAAAAAAAAAAAAAAAAAAA4P////////8LAAAAAAAAAAAAAPB/AAAOcPD///8B/////////////3+ADgAPAAAAAAAAAAAAAAAAAAAA4P////////8DAAAAAAAAAAAAALA/ADAMYOD///8H//////////////8HHkAPAAAAAAAAAAAAAAAAAAAA4P////////8HAAAAAAAAAAAAAAAB/j8AAKAZ//////////////////8BHsAHAAAAAAAAAAAAAAAAAAAAwP////////8HAAAAAAAAAAAAAACB/38AAAAA//////////////////8AHugDAAAAAAAAAAAAAAAAAAAAgP////////8DAAAAAAAAAAAAAAD//z8AAAAY/////////////////38ADv8BAAAAAAAAAAAAAAAAAAAAAP7///////8AAAAAAAAAAAAAAID//x8AAAAA//////////////////8AgDwAAAAAAAAAAAAAAAAAAAAAAPj//////z8AAAAAAAAAAAAAAOD//38AAACA//////////////////8BYQIAAAAAAAAAAAAAAAAAAAAAAPD//////x8AAAAAAAAAAAAAAPD///8HcACA//////////////////8BwAAAAAAAAAAAAAAAAAAAAAAAAPD//////w8AAAAAAAAAAAAAAPj///8f+AHA//////////////////8DQAAAAAAAAAAAAAAAAAAAAAAAAGD+/////wcAAAAAAAAAAAAAAPj///9/+B/3//////////////////8DQAAAAAAAAAAAAAAAAAAAAAAAAGD8////6QcAAAAAAAAAAAAAAPj//////f////////////////////8BAAAAAAAAAAAAAAAAAAAAAAAAAMD8///xAA4AAAAAAAAAAAAAAPj////////3///4//////////////8DAAAAAAAAAAAAAAAAAAAAAAAAAID5//8BAAwAAAAAAAAAAAAAAPz////////////w//////////////8DAAAAAAAAAAAAAAAAAAAAAAAAAADz/z8AAAwAAAAAAAAAAAAAAP/////////v///x//////////////8BAAAAAAAAAAAAAAAAAAAAAAAAAIDj/z8AABwAAAAAAAAAAAAAwP////////8f///D//////////////8BAAAAAAAAAAAAAAAAAAAAAAAAAADG/z8AAJwAAAAAAAAAAAAAwP////////8f//8H8P////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAADM/z8AABgAAAAAAAAAAAAA4P////////8//v8X8P////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAI/z8AAAAEAAAAAAAAAAAA8P////////8//P8XBAD+/////////38AAAAAAAAAAAAAAAAAAAAAAAAAAAAI/j8AAAAAAAAAAAAAAAAA8P////////9//P8PDgD8/////////x8iAAAAAAAAAAAAAAAAAAAAAAAAAAAg/D8AAAAAAAAAAAAAAAAA+P////////9/+P//PwD4/////////x8DAAAAAAAAAAAAAAAAAAAAAAAAAAAA+D8AAD4AAAAAAAAAAAAA/P//////////8P//fwDQ/////////wcDAAAAAAAAAAAAAAAACAAAAAAAAAAA+D8AAPgAAAAAAAAAAAAA/P//////////8f///wDw/v///f//fwAAAAAAAAAAAAAAAAAAIAAAAAAAAAAA8D8ADoADAAAAAAAAAAAA/v//////////8f//fwDg/v8P+P//CAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAA8D+ADwAOAAAAAAAAAAAA/P//////////4///fwAA/v8P+P8/BAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAA+H+ABwBBAgAAAAAAAAAA/P//////////w///HwAA/v8H4P8fDAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAA4P+ABwCABwAAAAAAAAAA/P//////////g///HwAA/v8B4P8fBgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwP/7AwDh1wAAAAAAAAAA+P//////////h///BwAA/v8AwP8fAgACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP7/AwAAAAAAAAAAAAAA+P//////////D///AwAA/H8AwP8/AAAHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPj/AwAAAAAAAAAAAAAA/P//////////D/7/AAAA/D8AwP1/AAAHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOD5AwAAAAAAAAAAAAAC/P//////////D/4/AAAA/A8AgPz/AAAHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADw/wAAAAAAAAAAAAAA/P//////////H/4fAAAA/AcAAPz/AQADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg/wEAAAAAAAAAAAAA/v//////////f/4DAAAA+AcAAPj/AQADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA/wEAAAAAAAAAAAAA/P////////////wAAAAA+AcAAPj/AwAyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+AEAAAABAAAAAAAA/P///////////x0AAAAA8AcAAJj/AwASAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAQAAAAAAAAAA/P///////////wOAAAAA8AcAABD/AwBaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4ACAAAAAAAAAAAAA+P///////////wEIAAAA4AMACBD+AwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAHwHgAAAAAAAAAA8P///////////8MPAAAA4AMAABj8AABYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAH4/k0AAAAAAAAA4P////////////8PAAAAwAMAAAAwAEDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEP4/n8AAAAAAAAAwP////////////8PAAAAwAkAAAgQAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAL/9/z8AAAAAAAAAwP////////////8HAAAAwAgAABgAABDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABj///8BAAAAAAAAgP////////////8DAAAAABwAADAAAAD4AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD///8DAAAAAAAAAP////////////8DAAAAABwAACAAAADgAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+//8HAAAAAAAAAPz/z/////////8BAAAAABgAAMAAABhgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+////AQAAAAAAAPj/gP////////8BAAAAAAAAAMABADgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+////AwAAAAAAAPAggP////////8AAAAAAAAAgMcDAD4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+////DwAAAAAAAAAAAPD///////8AAAAAAAAAAMcDAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+////DwAAAAAAAAAAAOj//////38AAAAAAAAAAJ4DgB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////DwAAAAAAAAAAAOD//////z8AAAAAAAAAADwD8B8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAID/////HwAAAAAAAAAAAOD//////w8AAAAAAAAAAPgG8B8ABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMD/////HwAAAAAAAAAAAOD//////wcAAAAAAAAAAPAB/j9CCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOD/////HwAAAAAAAAAAAOD//////wMAAAAAAAAAAPAD/h8QDAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAOD/////dwAAAAAAAAAAAPD//////wEAAAAAAAAAAOAD/h8ARgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPD/////5wcAAAAAAAAAAPD//////wAAAAAAAAAAAMAH+I8NwCcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPD/////3x8AAAAAAAAAAOD/////fwAAAAAAAAAAAMA3+IfDIIcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMD//////38AAAAAAAAAAOD/////PwAAAAAAAAAAAKA/+IcHAM4PAAEAAAAAAAAAAAAAAAAAAAAAAAAAAOD///////8PAAAAAAAAAMD/////HwAAAAAAAAAAAAAfIMcHO/5/AAQAAAAAAAAAAAAAAAAAAAAAAAAAAPD///////8fAAAAAAAAAID/////HwAAAAAAAAAAAAAeAIAMAPD/AQAAAAAAAAAAAAAAAAAAAAAAAAAAAPD///////8/AAAAAAAAAAD/////DwAAAAAAAAAAAAAcAIAIAMD/AwQAAAAAAAAAAAAAAAAAAAAAAAAAAPD/////////AQAAAAAAAAD/////DwAAAAAAAAAAAAAAAIAAAAj/x0MAAAAAAAAAAAAAAAAAAAAAAAAAAPD/////////AQAAAAAAAAD+////DwAAAAAAAAAAAADgAQAAAAD+H4AAAAAAAAAAAAAAAAAAAAAAAAAAAMD/////////AwAAAAAAAAD+////HwAAAAAAAAAAAADA/wEAiAD+DwACAAAAAAAAAAAAAAAAAAAAAAAAAMD/////////AwAAAAAAAAD8////HwAAAAAAAAAAAAAA+AEAAQD/HAACAAAAAAAAAAAAAAAAAAAAAAAAAID/////////AQAAAAAAAAD8////DwAAAAAAAAAAAAAAAFuPAQB4OAJAAAAAAAAAAAAAAAAAAAAAAAAAAID/////////AQAAAAAAAAD8////HwAAAAAAAAAAAAAAAIBgAAAAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////////AAAAAAAAAAD8////HwAAAAAAAAAAAAAAAAAhAAAgwAIAAAAAAAAAAAAAAAAAAAAAAAAAAAD///////9/AAAAAAAAAAD8////PwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD+//////8/AAAAAAAAAAD8////PwAAAAAAAAAAAAAAAAAAQAAgAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAD8//////8fAAAAAAAAAAD8////PwACAAAAAAAAAAAAAAAAwF9gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8//////8PAAAAAAAAAAD+////PwAGAAAAAAAAAAAAAAAAwD9gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8//////8PAAAAAAAAAAD+////PwAHAAAAAAAAAAAAAAAA4B9gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4//////8PAAAAAAAAAAD/////PwAHAAAAAAAAAAAAAACA5x/gAQAAAAAAAAAAAAAAAAAAAAAAAAAAAADw//////8PAAAAAAAAAAD/////P8AHAAAAAAAAAAAAAADA/z/gAwAAQAAAAAAAAAAAAAAAAAAAAAAAAADA//////8PAAAAAAAAAAD/////H/ADAAAAAAAAAAAAAADA/3/gAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//////8PAAAAAAAAAAD/////D/gDAAAAAAAAAAAAAADo///xAwAAAABAAAAAAAABAAAAAAAAAAAAAAAA/v////8PAAAAAAAAAAD/////A/gDAAAAAAAAAAAAAAD4////BwAAAAEgAAAAAAAAAAAAAAAAAAAAAAAA/P////8HAAAAAAAAAAD/////AfgDAAAAAAAAAAAAAAD4////BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P////8HAAAAAAAAAAD+////APgBAAAAAAAAAAAAAAD8////BwAAAAAgAAAAAAAAAAAAAAAAAAAAAAAA/P////8HAAAAAAAAAAD+//8/APgBAAAAAAAAAAAAAAD/////HwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P////8DAAAAAAAAAAD8//8/APgBAAAAAAAAAAAAAOD/////PwAACAAAAAAAAAAAAAAAAAAAAAAAAAAA+P////8BAAAAAAAAAAD8//9/APwAAAAAAAAAAAAAAPz/////fwAAEAAAAAAAAAAAAAAAAAAAAAAAAAAA/P////8BAAAAAAAAAAD4//9/APwAAAAAAAAAAAAAAP7/////fwAAQAAAAAAAAAAAAAAAAAAAAAAAAAAA/P///78AAAAAAAAAAAD4//9/APwAAAAAAAAAAAAAAP///////wEAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P///w8AAAAAAAAAAAD4//9/AHwAAAAAAAAAAAAAgP///////wMAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P///wEAAAAAAAAAAAD4//9/AHwAAAAAAAAAAAAAgP///////wcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P///wAAAAAAAAAAAADw//8fADgAAAAAAAAAAAAAAP///////wcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P//fwAAAAAAAAAAAADw//8PAAAAAAAAAAAAAAAAgP///////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/P//fwAAAAAAAAAAAADw//8PAAAAAAAAAAAAAAAAgP///////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//fwAAAAAAAAAAAADw//8PAAAAAAAAAAAAAAAAAP///////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//fwAAAAAAAAAAAADg//8HAAAAAAAAAAAAAAAAAP///////x8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//PwAAAAAAAAAAAADA//8HAAAAAAAAAAAAAAAAAP7//////x8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//HwAAAAAAAAAAAACA//8DAAAAAAAAAAAAAAAAAP7//////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA////DwAAAAAAAAAAAACA//8BAAAAAAAAAAAAAAAAAP7//////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA////BwAAAAAAAAAAAAAA//8AAAAAAAAAAAAAAAAAAPz//////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//AwAAAAAAAAAAAAAA/38AAAAAAAAAAAAAAAAAAPz/B////w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA/v//AwAAAAAAAAAAAAAA/z8AAAAAAAAAAAAAAAAAAPx/APj//wcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////AQAAAAAAAAAAAAAA/w8AAAAAAAAAAAAAAAAAAPwfAHD//wMAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAAPwAAAAAAAAAAAAAAAAAAAH4AALD//wMAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//9HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgAAID+/wEAAAAAAAAAAAAAAAAAAAAAAAAAAACA//8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//wAAAIABAAAAAAAAAAAAAAAAAAAAAACA//8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8/wAAAAABAAAAAAAAAAAAAAAAAAAAAADA//8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8/wAAAAAGAAAAAAAAAAAAAAAAAAAAAADA//8HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4HwAAAAAuAAAAAAAAAAAAAAAAAAAAAADA//8DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACADAAAAAA+AAAAAAAAAAAAAAAAAAAAAADA/x8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPAAAAAAAAAAAAAAAAAAAAAADA/x8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAMAAAAAAAAAAAAAAAAAAAAAADg/x0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIgAAAEAGAAAAAAAAAAAAAAAAAAAAAABA/wEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPgAAAOAAAAAAAAAAAAAAAAAAAAAAAACg/wMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAAAAPAAAAAAAAAAAAAAAAAAAAAAAACg/wMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAAAAHgAAAAAAAAAAAAAAAAAAAAAAADg/wEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwAAAAAAAAAAAAAAAAAAAAAAADA/wEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAAAAAAAAAAAAAAAACAfwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgA8AAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAcAAAAAAAAAAAAAAAAAAAAAAADgfwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADg/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4fwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4PwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwLwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAADwDwACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAH4ABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAHgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAGQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcgAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAAAAAAAAAAD4BwAAAAAAAMA/+AEA4HcAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAA8AMAAAAAAAAAAAAAAAAAAAAAAAD6PwAAAAD8/////7n+////AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAEAAAAAAAAAAAAAAAAAAAAAAPD+//8fAPD/////////////BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAUAAAAAAAAAAAAAAAAAAAAAgP////8fAP7//////////////yEAAAAAAAAAAAAAAAAAAAAAAAAAAAAA5y8AAAAAAAAAAAAAAAAAAABw4P////8PwP////////////////8PAAAAAAAAAAAAAAAAAAAAAAAAAAAI7h8AAAAAAAAAAAAAAgACAAj4//////8D/v////////////////8/AAAAAAAAAAAAAAAAAAAAAAAAAAAc2B8AAAAAAAAAAMAR8P//8/H///////8P//////////////////9//wAAAAAAAAAAAAAAAAAAAAAAAADw338AAAAAAAAAAO9///////////////+D/////////////////////w8AAAAAAAAAAAAAAAAAAPgBAACAj38AAAAAAAAAAP7////////////////j/////////////////////wcAAAAAAAAAAAAAAAAA0D9AAyAY8P8AAAAAAAAA+P/////////////////9////////////////////vwIAAAAAAAAAAAAA9wEAgP///////38AAAAAAAAQ7P//////////////////////////////////////HwAAAAAAAAAAAAAAAP4YAPj//////x8AAAAAAAAA////////////////////////////////////////AQAAAAAAAAAA4P////////3//////w8AAAAAAACA//////////////////////////////////////9/AAAAAAAAAADs////////////////PwAAAAAAAPD/////////////////////////////////////////AQAAAAAAAADQ//////////////8BAAAAAAAAgP//////////////////////////////////////////AQAAAAAA4H/+//////////////9/AAAAAAAA/P//////////////////////////////////////////wwEAAAAAAPz///////////////0AQAAAwD8A////////////////////////////////////////////HwAAAADgA/D//////////////wcADgAA4D8A+f////////////////////////////////////////8/AAAAAAAAAAD4//////////////8DgMEA8H8AwAD+//////////////////////////////////////8fAAAAAAAAAAD+//////////////8HAvYAfwAA/P////////////////////////////////////////8/AAAAAADggP///////////////////wAAAAD///////////////////////////////////////////8/AAAAAAAAAPj//////////////////wAA/Mf/////////////////////////////////////////////AwAAAAVAAP7//////////////////x/4////////////////////////////////////////////////fwAAAID//////////////////////////////////////////////////////////////////////////x8A+P8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), (c) => c.charCodeAt(0));
+    function isLand(lat, lon) {
+      if (lat < -80) return true; // Antarctic interior
+      const x = Math.min(LAND_W - 1, Math.floor(((lon + 180) / 360) * LAND_W));
+      const y = Math.min(LAND_H - 1, Math.floor(((90 - lat) / 180) * LAND_H));
+      const i = y * LAND_W + x;
+      return (LAND[i >> 3] >> (i & 7)) & 1;
+    }
+    const D2R = Math.PI / 180;
+    const toXYZ = (lat, lon, r = 1, out = new THREE.Vector3()) =>
+      out.set(r * Math.cos(lat * D2R) * Math.sin(lon * D2R), r * Math.sin(lat * D2R), r * Math.cos(lat * D2R) * Math.cos(lon * D2R));
+
+    const CITIES = {
+      seoul: { name: "Seoul", lat: 37.57, lon: 126.98, hub: true },
+      tokyo: { name: "Tokyo", lat: 35.68, lon: 139.69 },
+      beijing: { name: "Beijing", lat: 39.9, lon: 116.4 },
+      singapore: { name: "Singapore", lat: 1.35, lon: 103.82 },
+      hongkong: { name: "Hong Kong", lat: 22.3, lon: 114.17 },
+      sydney: { name: "Sydney", lat: -33.87, lon: 151.21 },
+      sf: { name: "San Francisco", lat: 37.77, lon: -122.42 },
+      dubai: { name: "Dubai", lat: 25.2, lon: 55.27 },
+      london: { name: "London", lat: 51.5, lon: -0.12 },
+      mumbai: { name: "Mumbai", lat: 19.07, lon: 72.88 },
+    };
+    const ROUTES = [
+      ["seoul", "tokyo"], ["seoul", "beijing"], ["seoul", "singapore"], ["tokyo", "singapore"],
+      ["seoul", "sf"], ["tokyo", "sydney"], ["singapore", "mumbai"], ["mumbai", "dubai"],
+      ["dubai", "london"], ["hongkong", "tokyo"], ["seoul", "london"],
+    ];
+
+    const canvas = document.getElementById("space");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.1, 100);
+
+    // ---------- background: deep navy vignette + faint stars ----------
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying vec3 vP;
+        float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }
+        void main(){
+          vec3 d = normalize(vP);
+          vec3 c = mix(vec3(0.004,0.02,0.05), vec3(0.02,0.07,0.14), smoothstep(-0.6, 0.9, d.z) * 0.6);
+          vec3 g = floor(d * 900.0);
+          float s = step(0.9993, h(g)) * (0.4 + 0.6 * h(g + 1.0));
+          gl_FragColor = vec4(c + s * vec3(0.6,0.75,1.0) * 0.6, 1.0);
+        }`,
+    })));
+
+    // ---------- globe ----------
+    const globe = new THREE.Group();       // tilt + user drag
+    const spin = new THREE.Group();        // daily rotation
+    globe.add(spin);
+    scene.add(globe);
+    const center = new THREE.Vector3();
+
+    // shared "which side faces me" logic: front bright, far side faint through the glass
+    const faceChunk = `
+      uniform vec3 uCenter;
+      float facing(vec3 worldPos){ return dot(normalize(worldPos - uCenter), normalize(cameraPosition - worldPos)); }`;
+
+    // land dots
+    {
+      const pos = [];
+      for (let lat = -84; lat <= 84; lat += DOT_STEP) {
+        const n = Math.max(1, Math.round((360 * Math.cos(lat * D2R)) / DOT_STEP));
+        for (let i = 0; i < n; i++) {
+          const lon = -180 + (i + 0.5) * (360 / n);
+          if (isLand(lat, lon)) { const p = toXYZ(lat, lon, 1.002); pos.push(p.x, p.y, p.z); }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.ShaderMaterial({
+        uniforms: { uCenter: { value: center }, uPR: { value: renderer.getPixelRatio() }, uSize: { value: 2.0 } },
+        vertexShader: faceChunk + `
+          uniform float uPR; uniform float uSize; varying float vF;
+          void main(){
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vF = facing(wp.xyz);
+            gl_PointSize = uSize * uPR * (vF > 0.0 ? 1.0 : 0.8);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }`,
+        fragmentShader: `varying float vF;
+          void main(){
+            if (length(gl_PointCoord - 0.5) > 0.5) discard;
+            float a = vF > 0.0 ? mix(0.35, 0.95, smoothstep(0.0, 0.5, vF)) : 0.12 * smoothstep(-1.0, -0.2, vF) + 0.04;
+            gl_FragColor = vec4(vec3(0.72, 0.88, 1.0) * a, a);
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const dots = new THREE.Points(g, m);
+      dots.renderOrder = 3;
+      spin.add(dots);
+    }
+
+    // latitude / longitude grid
+    {
+      const pts = [];
+      const seg = 120;
+      for (let lat = -60; lat <= 60; lat += 30) for (let i = 0; i < seg; i++) {
+        pts.push(toXYZ(lat, -180 + (i / seg) * 360, 1.001), toXYZ(lat, -180 + ((i + 1) / seg) * 360, 1.001));
+      }
+      for (let lon = -180; lon < 180; lon += 30) for (let i = 0; i < seg; i++) {
+        pts.push(toXYZ(-90 + (i / seg) * 180, lon, 1.001), toXYZ(-90 + ((i + 1) / seg) * 180, lon, 1.001));
+      }
+      const g = new THREE.BufferGeometry().setFromPoints(pts);
+      const grid = new THREE.LineSegments(g, new THREE.ShaderMaterial({
+        uniforms: { uCenter: { value: center } },
+        vertexShader: faceChunk + `varying float vF; void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vF = facing(wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+        fragmentShader: `varying float vF; void main(){ float a = vF > 0.0 ? 0.22 + 0.15 * vF : 0.05; gl_FragColor = vec4(vec3(0.6,0.82,1.0) * a, a); }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      }));
+      grid.renderOrder = 2;
+      spin.add(grid);
+    }
+
+    // glass body: tinted, fresnel-bright edge, soft highlight
+    const glassMat = new THREE.ShaderMaterial({
+      uniforms: { uLight: { value: new THREE.Vector3(-0.6, 0.7, 0.5).normalize() } },
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: `uniform vec3 uLight; varying vec3 vN; varying vec3 vV;
+        void main(){
+          float ndv = max(dot(vN, vV), 0.0);
+          float fres = pow(1.0 - ndv, 2.6);
+          float spec = pow(max(dot(reflect(-uLight, vN), vV), 0.0), 60.0);
+          float sheen = pow(max(dot(vN, uLight), 0.0), 3.0) * 0.08;
+          vec3 body = vec3(0.04, 0.16, 0.30);
+          vec3 rim = vec3(0.55, 0.85, 1.0);
+          vec3 c = body * (0.55 + 0.45 * ndv) + rim * fres * 0.9 + vec3(1.0) * (spec * 0.7 + sheen);
+          float a = 0.42 + fres * 0.5 + spec * 0.5;
+          gl_FragColor = vec4(c, a);
+        }`,
+      transparent: true, depthWrite: false,
+    });
+    const glass = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), glassMat);
+    glass.renderOrder = 1;
+    globe.add(glass);
+
+    // thin outer glass shell with a faint colour fringe at its edge
+    const shellMat = new THREE.ShaderMaterial({
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: `varying vec3 vN; varying vec3 vV;
+        void main(){
+          float e = 1.0 - max(dot(vN, vV), 0.0);
+          vec3 c = vec3(pow(e, 7.0) * 0.9, pow(e, 5.5) * 0.95, pow(e, 4.5));
+          gl_FragColor = vec4(c * 0.9, max(c.b, 0.0) * 0.8);
+        }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(1.08, 96, 64), shellMat);
+    shell.renderOrder = 5;
+    globe.add(shell);
+
+    // atmosphere halo
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(1.32, 64, 48), new THREE.ShaderMaterial({
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ float i = pow(max(0.0, 0.62 + dot(vN, vV)), 3.0); gl_FragColor = vec4(vec3(0.2, 0.55, 1.0) * i * 0.55, 1.0); }`,
+      side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    halo.renderOrder = 0;
+    globe.add(halo);
+
+    // ---------- arcs with travelling pulses ----------
+    const arcMats = [];
+    ROUTES.forEach(([a, b], i) => {
+      const A = toXYZ(CITIES[a].lat, CITIES[a].lon).normalize(), B = toXYZ(CITIES[b].lat, CITIES[b].lon).normalize();
+      const ang = A.angleTo(B);
+      const lift = 0.06 + ang * 0.22;
+      const pts = [];
+      for (let k = 0; k <= 64; k++) {
+        const t = k / 64;
+        const p = new THREE.Vector3().copy(A).multiplyScalar(Math.sin((1 - t) * ang)).addScaledVector(B, Math.sin(t * ang)).divideScalar(Math.sin(ang));
+        pts.push(p.multiplyScalar(1.004 + lift * Math.sin(Math.PI * t)));
+      }
+      const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 160, 0.0042, 6, false);
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 }, uOff: { value: i * 0.37 }, uSpeed: { value: 0.22 + (i % 3) * 0.05 }, uCenter: { value: center } },
+        vertexShader: faceChunk + `varying vec2 vUv; varying float vF;
+          void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position,1.0); vF = facing(wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+        fragmentShader: `uniform float uTime; uniform float uOff; uniform float uSpeed; varying vec2 vUv; varying float vF;
+          void main(){
+            float head = fract(uTime * uSpeed + uOff) * 1.4 - 0.2;
+            float d = head - vUv.x;
+            float trail = d > 0.0 ? exp(-d * 9.0) : exp(d * 60.0);
+            float ends = smoothstep(0.0, 0.04, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+            float side = vF > -0.1 ? 1.0 : 0.25;
+            vec3 c = vec3(0.72, 0.9, 1.0) * (0.32 + trail * 1.6) * ends * side;
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      arcMats.push(mat);
+      const tube = new THREE.Mesh(geo, mat);
+      tube.renderOrder = 4;
+      spin.add(tube);
+    });
+
+    // ---------- city nodes, pulse rings and HTML labels ----------
+    const glowTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 64;
+      const g = c.getContext("2d"), grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.2, "rgba(255,255,255,0.7)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const ringTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 64;
+      const g = c.getContext("2d"); g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 3;
+      g.beginPath(); g.arc(32, 32, 28, 0, Math.PI * 2); g.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const labelsEl = document.getElementById("labels");
+    const nodes = Object.values(CITIES).map((c) => {
+      const p = toXYZ(c.lat, c.lon, 1.006);
+      const color = c.hub ? 0xffb35c : 0xbfe6ff;
+      const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      dot.scale.setScalar(c.hub ? 0.14 : 0.075);
+      dot.position.copy(p);
+      dot.renderOrder = 6;
+      spin.add(dot);
+      const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      ring.position.copy(p);
+      ring.renderOrder = 6;
+      spin.add(ring);
+      const el = document.createElement("div");
+      el.className = "label" + (c.hub ? " hub" : "");
+      el.textContent = c.name;
+      labelsEl.appendChild(el);
+      return { ...c, p, dot, ring, el, phase: Math.random() };
+    });
+
+    // ---------- glass panel: routes from the hub ----------
+    const hubRoutes = ROUTES.filter((r) => r[0] === "seoul").map(([a, b]) => {
+      const km = toXYZ(CITIES[a].lat, CITIES[a].lon).angleTo(toXYZ(CITIES[b].lat, CITIES[b].lon)) * 6371;
+      return { to: CITIES[b].name, base: Math.round(km / 200 + 8) }; // light in fibre ~200 km/ms, plus switching
+    });
+    const routesEl = document.getElementById("routes");
+    routesEl.innerHTML = hubRoutes.map((r) => `<div class="route"><b>Seoul → ${r.to}</b><span class="ms">${r.base} ms</span><span class="bar"><i style="width:${Math.min(100, r.base)}%"></i></span></div>`).join("");
+    const msEls = [...routesEl.querySelectorAll(".ms")], barEls = [...routesEl.querySelectorAll(".bar i")];
+    setInterval(() => hubRoutes.forEach((r, i) => {
+      const v = r.base + Math.round((Math.random() - 0.4) * 4);
+      msEls[i].textContent = `${v} ms`;
+      barEls[i].style.width = `${Math.min(100, v)}%`;
+    }), 1200);
+
+    // ---------- layout: globe right of the headline on wide screens, below it on phones ----------
+    function layout() {
+      camera.aspect = innerWidth / innerHeight;
+      const wide = camera.aspect > 1.05;
+      // narrow screens: back the camera off until the globe spans ~80% of the width, then lift it to the upper half
+      const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const dist = wide ? 3.9 : Math.max(3.9, 1 / (0.82 * halfH * camera.aspect));
+      globe.position.set(wide ? 0.74 : 0, wide ? -0.05 : halfH * dist * 0.28, 0);
+      camera.position.set(0, 0, dist);
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      center.copy(globe.position);
+    }
+    layout();
+    addEventListener("resize", layout);
+
+    // ---------- drag to spin (with inertia), otherwise auto rotation ----------
+    const view = { yaw: -2.2, pitch: 0, vyaw: 0, vpitch: 0 }; // start facing East Asia (centre longitude = -yaw)
+    const pointers = new Map();
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); canvas.classList.add("dragging"); });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId); if (!p) return;
+      const k = 3 / Math.max(innerHeight, 320);
+      view.vyaw = (e.clientX - p.x) * k; view.vpitch = (e.clientY - p.y) * k;
+      view.yaw += view.vyaw; view.pitch = Math.max(-0.9, Math.min(0.9, view.pitch + view.vpitch));
+      p.x = e.clientX; p.y = e.clientY;
+    });
+    const release = (e) => { pointers.delete(e.pointerId); if (!pointers.size) canvas.classList.remove("dragging"); };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+
+    // ---------- loop ----------
+    const timerEl = document.getElementById("timer");
+    const clock = new THREE.Clock();
+    const params = new URLSearchParams(location.search);
+    const T0 = Number(params.get("t")) || 0;
+    const tmp = new THREE.Vector3(), toCam = new THREE.Vector3();
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime + T0;
+      if (!pointers.size) {
+        view.yaw += view.vyaw; view.pitch = Math.max(-0.9, Math.min(0.9, view.pitch + view.vpitch));
+        view.vyaw *= 0.95; view.vpitch *= 0.95;
+        view.yaw += SPIN * dt;      // the earth turns west to east
+        view.pitch *= 0.995;        // drift back to the resting tilt
+      }
+      globe.rotation.set(TILT + view.pitch, 0, -0.18);
+      spin.rotation.y = view.yaw;
+      globe.updateMatrixWorld();
+      arcMats.forEach((m) => (m.uniforms.uTime.value = t));
+
+      // pulse rings and labels
+      nodes.forEach((n) => {
+        const k = (t * 0.6 + n.phase) % 1;
+        n.ring.scale.setScalar((n.hub ? 0.08 : 0.05) + k * (n.hub ? 0.16 : 0.12));
+        n.ring.material.opacity = (1 - k) * 0.8;
+        tmp.copy(n.p).applyMatrix4(spin.matrixWorld);
+        const face = toCam.copy(camera.position).sub(tmp).normalize().dot(tmp.clone().sub(center).normalize());
+        n.dot.material.opacity = n.ring.material.opacity > 0 && face > 0 ? 1 : 0.25;
+        n.ring.visible = face > 0;
+        tmp.project(camera);
+        const x = (tmp.x * 0.5 + 0.5) * innerWidth, y = (-tmp.y * 0.5 + 0.5) * innerHeight;
+        n.el.style.transform = `translate(${x + 14}px, ${y - 14}px)`;
+        n.el.style.opacity = face > 0.25 ? 1 : 0;
+      });
+      if (n0 % 3 === 0) timerEl.textContent = `T+${(t % 100).toFixed(3).padStart(6, "0")}s`;
+      n0++;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    let n0 = 0;
+    animate();
+  </script>
+</body>
+</html>

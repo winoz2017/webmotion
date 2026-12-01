@@ -155,6 +155,18 @@
               mask: linear-gradient(to bottom, #000, rgba(0, 0, 0, 0.3));
     }
 
+    /* thumbnail: glass globe */
+    .t-globe { background: radial-gradient(circle at 60% 50%, rgba(40, 110, 200, 0.35), transparent 55%), #01050d; }
+    .t-globe .ball {
+      position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; transform: translate(-40%, -50%); border-radius: 50%;
+      background:
+        radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.35), transparent 30%),
+        radial-gradient(circle, rgba(190, 225, 255, 0.9) 0 1px, transparent 1.5px) 0 0 / 6px 6px,
+        radial-gradient(circle at 50% 50%, #0b2a4a, #04111f);
+      box-shadow: inset 0 0 18px rgba(143, 216, 255, 0.8), 0 0 0 6px rgba(143, 216, 255, 0.08), 0 0 40px rgba(60, 140, 255, 0.45);
+      -webkit-mask: radial-gradient(circle, #000 70%, rgba(0, 0, 0, 0.85));
+    }
+
     footer { color: var(--muted); font-size: 0.85rem; }
     kbd {
       font: inherit; font-size: 0.8rem;
@@ -212,6 +224,7 @@
       { path: "/comet", file: "comet.html", title: "혜성 궤도", desc: "가운데 3D 글자 hanyong5 주위를 혜성이 돌다가 카메라 옆을 스쳐 지나갑니다. 화면을 끌면 3D로 돌려볼 수 있습니다.", thumb: '<div class="thumb t-comet"><span class="ring"></span><span class="word">hanyong5</span><span class="head"></span></div>' },
       { path: "/comet-cam", file: "comet.html?view=comet", title: "혜성 시점", desc: "혜성에 카메라를 달고 hanyong5 글자 주위를 함께 돕니다. 페이지에서 C 키로 바깥 시점과 바꿀 수 있습니다.", thumb: '<div class="thumb t-cam"><span class="word">hanyong5</span><span class="glow"></span></div>' },
       { path: "/market", file: "market-street.html", title: "시장 골목 3D", desc: "전구 줄이 걸린 시장 골목을 사람 없이 3D로. 천천히 걸어 들어가고, 화면을 끌거나 VR 보기로 휴대폰을 움직여 둘러볼 수 있습니다.", thumb: '<div class="thumb t-market"><span class="lights"></span></div>' },
+      { path: "/globe", file: "globe.html", title: "유리 지구본", desc: "점으로 그린 대륙과 빛나는 경로가 있는 유리 지구본이 돌아갑니다. 끌어서 돌려볼 수 있습니다.", thumb: '<div class="thumb t-globe"><span class="ball"></span></div>' },
     ];
 
     const $ = (id) => document.getElementById(id);
