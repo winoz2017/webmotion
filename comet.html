@@ -12,6 +12,32 @@
       overflow: hidden;
       background: #000;
     }
+    .view-btn {
+      position: fixed;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      z-index: 5;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 16px 10px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: #f2f4ff;
+      font: 600 15px/1 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      cursor: pointer;
+      transition: opacity .4s, background .2s, border-color .2s, transform .15s;
+    }
+    .view-btn:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(127, 216, 255, 0.6); }
+    .view-btn:active { transform: scale(0.96); }
+    .view-btn:focus-visible { outline: 2px solid #7fd8ff; outline-offset: 2px; }
+    .view-btn svg { width: 20px; height: 20px; flex: none; }
+    .view-btn.hide { opacity: 0; pointer-events: none; }
+    body.idle { cursor: none; }
     #space {
       position: fixed;
       inset: 0;
@@ -24,6 +50,13 @@
 <body>
   <canvas id="space"></canvas>
   <div id="fade" style="position:fixed;inset:0;background:#000;opacity:0;pointer-events:none"></div>
+  <button class="view-btn" id="viewBtn" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 9a2 2 0 0 1 2-2h2l2-3h6l2 3h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+      <circle cx="12" cy="13" r="3.5"/>
+    </svg>
+    <span id="viewLabel">혜성 시점</span>
+  </button>
 
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -332,7 +365,7 @@
           if (tilt.last > -Infinity) return;
           const hint = document.createElement("div");
           hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
-          hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
+          hint.style.cssText = "position:fixed;left:50%;top:max(20px,env(safe-area-inset-top));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
           document.body.appendChild(hint);
           // iOS only grants this from a finished tap (touchend / click), not pointerdown
           const ask = () => {
@@ -387,8 +420,13 @@
     const lookDir = new THREE.Vector3(1, 0, 0), lookTarget = new THREE.Vector3(), camGoal = new THREE.Vector3(), outward = new THREE.Vector3();
     const aim = new THREE.Camera(); // a camera, so lookAt points its -Z (the lens) at the target
     let snapCam = true;
+    const viewBtn = document.getElementById("viewBtn");
+    const viewLabel = document.getElementById("viewLabel");
     function setView(v) {
       view = v;
+      // the button names the view it will switch to
+      viewLabel.textContent = v === "comet" ? "바깥 시점" : "혜성 시점";
+      viewBtn.setAttribute("aria-label", v === "comet" ? "바깥에서 보기로 전환" : "혜성 시점으로 전환");
       snapCam = true;
       camera.fov = v === "comet" ? 72 : 55;
       camera.updateProjectionMatrix();
@@ -396,6 +434,22 @@
     }
     setView(view);
     window.addEventListener("keydown", (e) => { if (e.key === "c" || e.key === "C") setView(view === "comet" ? "orbit" : "comet"); });
+    viewBtn.addEventListener("click", () => { setView(view === "comet" ? "orbit" : "comet"); wake(); });
+
+    // button and cursor hide after 3 s without movement, so recordings stay clean
+    let idleTimer;
+    function wake() {
+      viewBtn.classList.remove("hide");
+      document.body.classList.remove("idle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (document.activeElement === viewBtn) viewBtn.blur();
+        viewBtn.classList.add("hide");
+        document.body.classList.add("idle");
+      }, 3000);
+    }
+    ["pointermove", "pointerdown", "keydown", "touchstart"].forEach((ev) => window.addEventListener(ev, wake, { passive: true }));
+    wake();
     const steer = { x: 0, y: 0 };
     let first = true;
 

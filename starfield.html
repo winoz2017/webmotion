@@ -256,7 +256,7 @@
           if (tilt.last > -Infinity) return;
           const hint = document.createElement("div");
           hint.textContent = "화면을 탭하면 기울기 효과가 켜집니다";
-          hint.style.cssText = "position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
+          hint.style.cssText = "position:fixed;left:50%;top:max(20px,env(safe-area-inset-top));transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:12px;font:14px system-ui,sans-serif;color:#f2f4ff;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:opacity .5s;pointer-events:none;white-space:nowrap";
           document.body.appendChild(hint);
           // iOS only grants this from a finished tap (touchend / click), not pointerdown
           const ask = () => {
