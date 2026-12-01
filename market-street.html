@@ -50,6 +50,17 @@
     .walk-btn:focus-visible { outline: 2px solid #ffe08a; outline-offset: 2px; }
     .walk-btn svg { width: 20px; height: 20px; flex: none; }
     .walk-btn.hide { opacity: 0; pointer-events: none; }
+    .walk-btn.vr { right: auto; left: max(16px, env(safe-area-inset-left)); }
+    .walk-btn.vr.on { background: rgba(255, 208, 64, 0.28); border-color: rgba(255, 224, 138, 0.8); }
+    .toast {
+      position: fixed; left: 50%; bottom: max(76px, calc(env(safe-area-inset-bottom) + 60px));
+      transform: translateX(-50%); z-index: 6; max-width: calc(100% - 32px);
+      padding: 10px 16px; border-radius: 12px; color: #fff; text-align: center;
+      font: 14px/1.4 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      background: rgba(20, 28, 40, 0.6); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      opacity: 0; transition: opacity .3s; pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
     body.idle { cursor: none; }
   </style>
 </head>
@@ -60,6 +71,13 @@
     <svg id="walkIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
     <span id="walkLabel">멈춤</span>
   </button>
+  <button class="walk-btn vr" id="vrBtn" type="button" aria-label="휴대폰을 움직여 둘러보기 켜기">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M3 8a9 9 0 0 0 0 8"/><path d="M21 8a9 9 0 0 1 0 8"/>
+    </svg>
+    <span id="vrLabel">VR 보기</span>
+  </button>
+  <div class="toast" id="toast" role="status"></div>
 
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -170,10 +188,10 @@
           g.fillRect(x + 2, y + 2, bw - 4, bh - 4);
           g.fillStyle = "rgba(255,255,255,0.06)"; g.fillRect(x + 2, y + 2, bw - 4, 4);
         }
-      }, [W / 1.6, (LENGTH + 60) / 1.6]);
-      const ground = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, LENGTH + 60), new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.85 }));
+      }, [W / 1.6, (LENGTH + 80) / 1.6]);
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, LENGTH + 80), new THREE.MeshStandardMaterial({ map: paveTex, roughness: 0.85 }));
       ground.rotation.x = -Math.PI / 2;
-      ground.position.set(0, 0, -LENGTH / 2 + 10);
+      ground.position.set(0, 0, -LENGTH / 2 + 20);
       scene.add(ground);
 
       // warm pools of shop light on the paving
@@ -383,7 +401,7 @@
       }
 
       function buildSide(side) {
-        let z = 8;
+        let z = 34; // starts behind the camera, so turning round in VR still shows the street
         while (z > -LENGTH) {
           const w = 4.5 + rnd() * 4.5, h = 8 + rnd() * 9, d = 10;
           const style = side < 0 ? pick(["white", "white", "beige", "grey"]) : pick(["brick", "brick", "red", "white"]);
@@ -422,7 +440,7 @@
           prev = p;
         }
       };
-      for (let z = 6; z > -LENGTH; z -= 3.2) {
+      for (let z = 32; z > -LENGTH; z -= 3.2) {
         const hA = 6.8 + rnd() * 1.6, hB = 6.8 + rnd() * 1.6;
         span(new THREE.Vector3(-W / 2 + 0.1, hA, z), new THREE.Vector3(W / 2 - 0.1, hB, z - 3.2), 0.7 + rnd() * 0.4);
         span(new THREE.Vector3(W / 2 - 0.1, hB + 0.3, z), new THREE.Vector3(-W / 2 + 0.1, hA + 0.2, z - 3.2), 0.7 + rnd() * 0.4);
@@ -515,10 +533,61 @@
       const release = (e) => { pointers.delete(e.pointerId); if (!pointers.size) canvas.classList.remove("dragging"); };
       canvas.addEventListener("pointerup", release);
       canvas.addEventListener("pointercancel", release);
-      canvas.addEventListener("dblclick", () => (user.reset = true));
+      canvas.addEventListener("dblclick", () => (vr.on ? recenter() : (user.reset = true)));
       let lastTap = 0;
-      canvas.addEventListener("touchend", () => { const now = performance.now(); if (now - lastTap < 300) user.reset = true; lastTap = now; });
+      canvas.addEventListener("touchend", () => { const now = performance.now(); if (now - lastTap < 300) { if (vr.on) recenter(); else user.reset = true; } lastTap = now; });
       canvas.addEventListener("wheel", (e) => { e.preventDefault(); dist = clamp(dist - e.deltaY * 0.01, 0, START_Z - END_Z); }, { passive: false });
+
+      // ---------- VR look: the phone's orientation becomes the camera's ----------
+      const vrBtn = document.getElementById("vrBtn"), vrLabel = document.getElementById("vrLabel"), toastEl = document.getElementById("toast");
+      let toastTimer;
+      function toast(msg, ms = 2600) {
+        toastEl.textContent = msg; toastEl.classList.add("show");
+        clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove("show"), ms);
+      }
+      const vr = { on: false, alpha: null, beta: 0, gamma: 0, heading: 0, last: -Infinity };
+      window.addEventListener("deviceorientation", (e) => {
+        if (e.alpha == null) return;
+        vr.alpha = e.alpha; vr.beta = e.beta; vr.gamma = e.gamma; vr.last = performance.now();
+      });
+      const devQ = new THREE.Quaternion(), yawQ = new THREE.Quaternion(), screenQ = new THREE.Quaternion();
+      const devEuler = new THREE.Euler(), Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0);
+      const backQ = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // look out of the back of the phone
+      const D2R = Math.PI / 180;
+      function deviceQuaternion(out) {
+        const orient = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * D2R;
+        devEuler.set(vr.beta * D2R, (vr.alpha - vr.heading) * D2R, -vr.gamma * D2R, "YXZ");
+        return out.setFromEuler(devEuler).multiply(backQ).multiply(screenQ.setFromAxisAngle(Z, -orient));
+      }
+      // whatever way the phone faces now becomes "down the street"
+      function recenter() { if (vr.alpha != null) vr.heading = vr.alpha; user.yaw = 0; user.pitch = 0; }
+      async function setVR(on) {
+        if (on) {
+          const D = window.DeviceOrientationEvent;
+          if (!D) { toast("이 기기에는 방향 센서가 없습니다"); return; }
+          let permission = "granted";
+          if (typeof D.requestPermission === "function") {
+            try { permission = await D.requestPermission(); } catch (e) { permission = "error"; }
+          }
+          // give the sensor a moment to report; readings that arrive count, whatever the permission call said
+          const t0 = performance.now();
+          while (vr.alpha == null && performance.now() - t0 < 1200) await new Promise((r) => setTimeout(r, 60));
+          if (vr.alpha == null) {
+            toast(!window.isSecureContext ? "HTTPS 주소에서만 센서를 쓸 수 있습니다"
+              : permission !== "granted" ? "움직임 센서 권한을 허용해 주세요"
+              : "방향 센서 값이 들어오지 않습니다. 휴대폰에서 열어 주세요");
+            return;
+          }
+          recenter();
+          toast("휴대폰을 움직여 둘러보세요. 두 번 탭하면 정면을 다시 맞춥니다");
+        }
+        vr.on = on;
+        vrBtn.classList.toggle("on", on);
+        vrLabel.textContent = on ? "VR 끄기" : "VR 보기";
+        vrBtn.setAttribute("aria-label", on ? "휴대폰 움직여 둘러보기 끄기" : "휴대폰을 움직여 둘러보기 켜기");
+      }
+      vrBtn.addEventListener("click", () => { setVR(!vr.on); wake(); });
+      if (params.get("vr") === "1") setVR(true);
 
       const walkBtn = document.getElementById("walkBtn"), walkLabel = document.getElementById("walkLabel"), walkIcon = document.getElementById("walkIcon");
       function setWalking(v) {
@@ -531,9 +600,9 @@
       window.addEventListener("keydown", (e) => { if (e.code === "Space") { e.preventDefault(); setWalking(!walking); } });
       let idleTimer;
       function wake() {
-        walkBtn.classList.remove("hide"); document.body.classList.remove("idle");
+        walkBtn.classList.remove("hide"); vrBtn.classList.remove("hide"); document.body.classList.remove("idle");
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => { if (document.activeElement === walkBtn) walkBtn.blur(); walkBtn.classList.add("hide"); document.body.classList.add("idle"); }, 3000);
+        idleTimer = setTimeout(() => { document.activeElement?.blur?.(); walkBtn.classList.add("hide"); vrBtn.classList.add("hide"); document.body.classList.add("idle"); }, 3000);
       }
       ["pointermove", "pointerdown", "keydown", "touchstart"].forEach((ev) => window.addEventListener(ev, wake, { passive: true }));
       wake();
@@ -636,9 +705,15 @@
 
         const step = walking ? 1 : 0;
         camera.position.set(Math.sin(t * 0.25) * 0.35, EYE + Math.sin(t * 5.2) * 0.025 * step, START_Z - dist);
-        camera.rotation.y = user.yaw + Math.sin(t * 0.18) * 0.12 - steer.x * 0.6;
-        camera.rotation.x = 0.1 + user.pitch + Math.sin(t * 0.23) * 0.03 - steer.y * 0.4;
-        camera.rotation.z = Math.sin(t * 2.6) * 0.004 * step;
+        if (vr.on && vr.alpha != null) {
+          // phone orientation, plus any sideways drag, eased a little to hide sensor jitter
+          deviceQuaternion(devQ).premultiply(yawQ.setFromAxisAngle(Y, user.yaw));
+          camera.quaternion.slerp(devQ, 0.35);
+        } else {
+          camera.rotation.y = user.yaw + Math.sin(t * 0.18) * 0.12 - steer.x * 0.6;
+          camera.rotation.x = 0.1 + user.pitch + Math.sin(t * 0.23) * 0.03 - steer.y * 0.4;
+          camera.rotation.z = Math.sin(t * 2.6) * 0.004 * step;
+        }
 
         renderer.render(scene, camera);
         requestAnimationFrame(animate);
