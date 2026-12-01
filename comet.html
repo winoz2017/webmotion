@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Comet Orbit</title>
+  <title>hanyong5 Comet</title>
   <style>
     html, body {
       margin: 0;
@@ -32,8 +32,10 @@
     import * as THREE from "three";
 
     // ---------- Settings ----------
-    const A = 190;              // orbit semi-major axis
-    const ECC = 0.78;           // eccentricity (0 = circle, close to 1 = long thin ellipse)
+    const TEXT = "hanyong5";    // 3D text in the middle (letters available: h a n y o g 5)
+    const A = 290;              // orbit half-width
+    const B = 170;              // orbit half-depth
+    const ECC = 0.3;            // speed change around the lap (0 = steady, 0.6 = strong swing)
     const PERIOD = 6.5;         // seconds per lap
     const LAPS = 2.5;           // laps before the comet breaks away
     const ESCAPE_TIME = 3.2;    // seconds from leaving the orbit to passing the camera
@@ -97,28 +99,25 @@
       scene.add(bgStars);
     }
 
-    // ---------- Orbit plane (tilted so the ellipse reads in 3D) ----------
+    // ---------- Orbit: a tilted ring around the text, so the comet passes in front of and behind it ----------
     const orbitFrame = new THREE.Object3D();
-    orbitFrame.rotation.set(-1.08, 0.25, 0.32);
+    orbitFrame.rotation.set(-1.3, 0, 0.16);
     orbitFrame.updateMatrixWorld();
-    const B = A * Math.sqrt(1 - ECC * ECC);
-    // frame the whole ellipse: aim at its centre, not at the sun on its focus
-    const CENTER = new THREE.Vector3(-A * ECC * 0.85, 0, 0).applyMatrix4(orbitFrame.matrixWorld);
-    CAM_HOME.copy(CENTER).add(new THREE.Vector3(0, 55, 370));
+    const CENTER = new THREE.Vector3(0, 0, 0);
 
-    // sun at the focus: small and dim so the comet stays the star
-    const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xffc27a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
-    sun.scale.set(34, 34, 1);
-    scene.add(sun);
-    const sunHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xff8a3d, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
-    sunHalo.scale.set(150, 150, 1);
-    scene.add(sunHalo);
+    // keep the whole ring in frame on any screen shape (phones in portrait sit further back)
+    function fitCamera() {
+      const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+      const z = Math.max(470, (A + 50) / (Math.tan(halfFov) * camera.aspect));
+      CAM_HOME.set(0, 70, z);
+    }
+    fitCamera();
 
     // faint dotted orbit guide
     const orbitPts = [];
     for (let i = 0; i <= 240; i++) {
       const E = (i / 240) * Math.PI * 2;
-      orbitPts.push(new THREE.Vector3(A * (Math.cos(E) - ECC), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld));
+      orbitPts.push(new THREE.Vector3(A * Math.cos(E), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld));
     }
     const orbitLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(orbitPts),
@@ -127,12 +126,74 @@
     orbitLine.computeLineDistances();
     scene.add(orbitLine);
 
-    // Kepler motion: fast near the sun, slow far away
+    // Kepler-style timing (quicker on one side of the ring), positions centred on the text
     function orbitPos(M, out) {
       let E = M;
       for (let k = 0; k < 6; k++) E -= (E - ECC * Math.sin(E) - M) / (1 - ECC * Math.cos(E));
-      return out.set(A * (Math.cos(E) - ECC), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld);
+      return out.set(A * Math.cos(E), B * Math.sin(E), 0).applyMatrix4(orbitFrame.matrixWorld);
     }
+
+    // ---------- 3D text ----------
+    // Glyphs: Helvetiker Bold (MgOpen), only the letters used, embedded so no font download is needed.
+    // Copyright (c) 2004 by MAGENTA Ltd. All Rights Reserved. Permission is hereby granted, free of charge,
+    // to any person obtaining a copy of the fonts accompanying this license ("Fonts") and associated
+    // documentation files (the "Font Software"), to reproduce and distribute the Font Software, including
+    // without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the
+    // Font Software, and to permit persons to whom the Font Software is furnished to do so, subject to the
+    // following conditions: The above copyright and this permission notice shall be included in all copies
+    // of one or more of the Font Software typefaces.
+    const FONT = {"cssFontWeight":"bold","ascender":1216,"underlinePosition":-100,"cssFontStyle":"normal","boundingBox":{"yMin":-333,"xMin":-162,"yMax":1216,"xMax":1681},"resolution":1000,"original_font_information":{"postscript_name":"Helvetiker-Bold","version_string":"Version 1.00 2004 initial release","vendor_url":"http://www.magenta.gr","full_font_name":"Helvetiker Bold","font_family_name":"Helvetiker","copyright":"Copyright (c) Magenta ltd, 2004.","description":"","trademark":"","designer":"","designer_url":"","unique_font_identifier":"Magenta ltd:Helvetiker Bold:22-10-104","license_url":"http://www.ellak.gr/fonts/MgOpen/license.html","license_description":"Copyright (c) 2004 by MAGENTA Ltd. All Rights Reserved.\r\n\r\nPermission is hereby granted, free of charge, to any person obtaining a copy of the fonts accompanying this license (\"Fonts\") and associated documentation files (the \"Font Software\"), to reproduce and distribute the Font Software, including without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the Font Software, and to permit persons to whom the Font Software is furnished to do so, subject to the following conditions: \r\n\r\nThe above copyright and this permission notice shall be included in all copies of one or more of the Font Software typefaces.\r\n\r\nThe Font Software may be modified, altered, or added to, and in particular the designs of glyphs or characters in the Fonts may be modified and additional glyphs or characters may be added to the Fonts, only if the fonts are renamed to names not containing the word \"MgOpen\", or if the modifications are accepted for inclusion in the Font Software itself by the each appointed Administrator.\r\n\r\nThis License becomes null and void to the extent applicable to Fonts or Font Software that has been modified and is distributed under the \"MgOpen\" name.\r\n\r\nThe Font Software may be sold as part of a larger software package but no copy of one or more of the Font Software typefaces may be sold by itself. \r\n\r\nTHE FONT SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL MAGENTA OR PERSONS OR BODIES IN CHARGE OF ADMINISTRATION AND MAINTENANCE OF THE FONT SOFTWARE BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.","manufacturer_name":"Magenta ltd","font_sub_family_name":"Bold"},"descender":-334,"familyName":"Helvetiker","lineHeight":1549,"underlineThickness":50,"glyphs":{"h":{"x_min":0,"x_max":669,"ha":782,"o":"m 669 0 l 469 0 l 469 390 q 449 526 469 472 q 353 607 420 607 q 248 554 295 607 q 201 441 201 501 l 201 0 l 0 0 l 0 1013 l 201 1013 l 201 665 q 303 743 245 715 q 425 772 362 772 q 609 684 542 772 q 669 484 669 605 l 669 0 "},"a":{"x_min":0,"x_max":700,"ha":786,"o":"m 700 0 l 488 0 q 465 93 469 45 q 365 5 427 37 q 233 -26 303 -26 q 65 37 130 -26 q 0 205 0 101 q 120 409 0 355 q 343 452 168 431 q 465 522 465 468 q 424 588 465 565 q 337 611 384 611 q 250 581 285 611 q 215 503 215 552 l 26 503 q 113 707 26 633 q 328 775 194 775 q 538 723 444 775 q 657 554 657 659 l 657 137 q 666 73 657 101 q 700 33 675 45 l 700 0 m 465 297 l 465 367 q 299 322 358 340 q 193 217 193 287 q 223 150 193 174 q 298 127 254 127 q 417 175 370 127 q 465 297 465 224 "},"n":{"x_min":0,"x_max":669,"ha":782,"o":"m 669 0 l 469 0 l 469 452 q 442 553 469 513 q 352 601 412 601 q 245 553 290 601 q 200 441 200 505 l 200 0 l 0 0 l 0 748 l 194 748 l 194 659 q 289 744 230 713 q 416 775 349 775 q 600 700 531 775 q 669 509 669 626 l 669 0 "},"y":{"x_min":0,"x_max":738.890625,"ha":828,"o":"m 738 749 l 444 -107 q 361 -238 413 -199 q 213 -277 308 -277 q 156 -275 176 -277 q 120 -271 131 -271 l 120 -110 q 147 -113 134 -111 q 179 -116 161 -116 q 247 -91 226 -116 q 269 -17 269 -67 q 206 173 269 -4 q 84 515 162 301 q 0 749 41 632 l 218 749 l 376 207 l 529 749 l 738 749 "},"o":{"x_min":0,"x_max":764,"ha":871,"o":"m 380 -26 q 105 86 211 -26 q 0 371 0 199 q 104 660 0 545 q 380 775 209 775 q 658 659 552 775 q 764 371 764 544 q 658 86 764 199 q 380 -26 552 -26 m 379 141 q 515 216 466 141 q 557 373 557 280 q 515 530 557 465 q 379 607 466 607 q 245 530 294 607 q 204 373 204 465 q 245 217 204 282 q 379 141 294 141 "},"g":{"x_min":0,"x_max":724,"ha":839,"o":"m 724 48 q 637 -223 724 -142 q 357 -304 551 -304 q 140 -253 226 -304 q 23 -72 36 -192 l 243 -72 q 290 -127 255 -110 q 368 -144 324 -144 q 504 -82 470 -144 q 530 71 530 -38 l 530 105 q 441 25 496 51 q 319 0 386 0 q 79 115 166 0 q 0 377 0 219 q 77 647 0 534 q 317 775 166 775 q 534 656 456 775 l 534 748 l 724 748 l 724 48 m 368 167 q 492 237 447 167 q 530 382 530 297 q 490 529 530 466 q 364 603 444 603 q 240 532 284 603 q 201 386 201 471 q 240 239 201 300 q 368 167 286 167 "},"5":{"x_min":59,"x_max":767,"ha":828,"o":"m 767 319 q 644 59 767 158 q 382 -29 533 -29 q 158 43 247 -29 q 59 264 59 123 l 252 264 q 295 165 252 201 q 400 129 339 129 q 512 172 466 129 q 564 308 564 220 q 514 437 564 387 q 398 488 464 488 q 329 472 361 488 q 271 420 297 456 l 93 428 l 157 958 l 722 958 l 722 790 l 295 790 l 271 593 q 348 635 306 621 q 431 649 389 649 q 663 551 560 649 q 767 319 767 453 "}}};
+
+    function textShapes(font, text, size) {
+      const scale = size / font.resolution;
+      const shapes = [];
+      let offsetX = 0;
+      for (const ch of text) {
+        const glyph = font.glyphs[ch];
+        if (!glyph) { offsetX += size * 0.5; continue; }
+        const path = new THREE.ShapePath();
+        const o = (glyph.o || "").trim().split(/\s+/);
+        const X = (v) => parseFloat(v) * scale + offsetX, Y = (v) => parseFloat(v) * scale;
+        for (let i = 0; i < o.length; ) {
+          const cmd = o[i++];
+          if (cmd === "m") path.moveTo(X(o[i++]), Y(o[i++]));
+          else if (cmd === "l") path.lineTo(X(o[i++]), Y(o[i++]));
+          else if (cmd === "q") { const x = X(o[i++]), y = Y(o[i++]), cx = X(o[i++]), cy = Y(o[i++]); path.quadraticCurveTo(cx, cy, x, y); }
+          else if (cmd === "b") { const x = X(o[i++]), y = Y(o[i++]), c1x = X(o[i++]), c1y = Y(o[i++]), c2x = X(o[i++]), c2y = Y(o[i++]); path.bezierCurveTo(c1x, c1y, c2x, c2y, x, y); }
+        }
+        shapes.push(...path.toShapes());
+        offsetX += glyph.ha * scale;
+      }
+      return shapes;
+    }
+
+    const textGeo = new THREE.ExtrudeGeometry(textShapes(FONT, TEXT, 66), {
+      depth: 20, curveSegments: 10,
+      bevelEnabled: true, bevelThickness: 3.5, bevelSize: 1.8, bevelSegments: 5,
+    });
+    textGeo.center();
+    const textMesh = new THREE.Mesh(textGeo, [
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0.22, emissive: 0x2a3470 }), // faces
+      new THREE.MeshStandardMaterial({ color: 0x7c6bff, metalness: 0.55, roughness: 0.3, emissive: 0x1c1250 }),  // sides
+    ]);
+    scene.add(textMesh);
+
+    // light: a soft key, a cool rim, and the comet itself lights the letters as it swings by
+    scene.add(new THREE.AmbientLight(0x6a78c8, 0.45));
+    const key = new THREE.DirectionalLight(0xfff1dc, 1.1);
+    key.position.set(-200, 260, 380);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x5aa8ff, 1.6);
+    rim.position.set(260, 120, -320);
+    scene.add(rim);
+    const cometLight = new THREE.PointLight(0x9fdcff, 0, 520, 0);
+    scene.add(cometLight);
+
+    // soft glow behind the text
+    const textGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0x4b5dff, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }));
+    textGlow.scale.set(720, 300, 1);
+    textGlow.position.set(0, 0, -60);
+    scene.add(textGlow);
 
     // ---------- Comet head ----------
     const nucleus = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -179,7 +240,7 @@
     const ION = new THREE.Color("#6fc8ff"), ION2 = new THREE.Color("#a98bff"), DUST = new THREE.Color("#ffe2b0"), DUST2 = new THREE.Color("#ffb070");
     const tmp = new THREE.Vector3(), away = new THREE.Vector3(), spawnAt = new THREE.Vector3();
     function emit(from, head, headVel, strength, dt) {
-      away.copy(head).normalize(); // points away from the sun (sun sits at the origin)
+      away.copy(head).normalize(); // points away from the centre (the text sits at the origin)
       const count = Math.floor(strength * 1500 * dt + Math.random());
       for (let k = 0; k < count; k++) {
         const i = P.next; P.next = (P.next + 1) % MAX_PARTICLES;
@@ -189,7 +250,7 @@
         P.pos.set([tmp.x, tmp.y, tmp.z], i * 3);
         const spread = new THREE.Vector3().randomDirection();
         let vx, vy, vz;
-        if (ion) { // fast, straight, always pointing away from the sun
+        if (ion) { // fast, straight, always pointing away from the centre
           const s = (70 + Math.random() * 50) * Math.sqrt(TAIL);
           vx = away.x * s + spread.x * 3; vy = away.y * s + spread.y * 3; vz = away.z * s + spread.z * 3;
         } else { // slow, lags behind the comet, so it curves along the path
@@ -293,12 +354,13 @@
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
       tailMat.uniforms.uScale.value = window.innerHeight / 2;
+      fitCamera();
     });
 
     // ---------- Story: arrive -> orbit -> break away -> fly past the camera -> dark pause ----------
     const n = (Math.PI * 2) / PERIOD;              // mean motion
     const M_START = Math.PI;                       // enter at the far end of the ellipse
-    const M_LEAVE = M_START + LAPS * Math.PI * 2 + 0.35; // leave just after a close pass of the sun
+    const M_LEAVE = M_START + LAPS * Math.PI * 2 + 0.35; // leave just after the quick side of the lap
     const ORBIT_TIME = (M_LEAVE - M_START) / n;
     const LOOP = ORBIT_TIME + ESCAPE_TIME + GAP;
 
@@ -330,7 +392,7 @@
       if (lt < ORBIT_TIME) {
         orbitPos(M_START + lt * n, head);
         visible = Math.min(1, lt / 1.2);           // fade in at the far end
-        brightness = 0.55 + 0.45 * Math.min(1, 140 / head.length()); // brighter near the sun
+        brightness = 0.6 + 0.4 * Math.min(1, 200 / head.length()); // brighter on the close side
       } else if (lt < ORBIT_TIME + ESCAPE_TIME) {
         if (!leaving) {
           leaving = true;
@@ -365,8 +427,13 @@
       // orbit guide shows only while orbiting
       const guide = lt < ORBIT_TIME ? Math.min(1, lt / 2) * (1 - Math.max(0, (lt - ORBIT_TIME + 1.5) / 1.5)) : 0;
       orbitLine.material.opacity = 0.16 * guide;
-      sun.material.opacity = 0.85;
-      sunHalo.material.opacity = 0.16 + 0.05 * Math.sin(t * 2);
+      // text floats and sways so its depth reads; the comet lights it up as it passes
+      textMesh.rotation.y = Math.sin(t * 0.35) * 0.32;
+      textMesh.rotation.x = Math.sin(t * 0.27) * 0.08;
+      textMesh.position.y = Math.sin(t * 0.8) * 4;
+      cometLight.position.copy(head);
+      cometLight.intensity = 3.2 * visible * brightness;
+      textGlow.material.opacity = 0.18 + 0.06 * Math.sin(t * 1.6);
 
       // camera: slow drift, phone tilt steers, slight shake while the comet roars past
       const on = tiltActive();
