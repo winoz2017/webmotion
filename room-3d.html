@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reading Nook 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+KR:wght@500;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <style>
+    :root { --glass: linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.06)); --rim: rgba(255, 255, 255, 0.38); --accent: #ff8a4c; }
+    html, body { margin: 0; height: 100%; background: #0d0b1c; overflow: hidden; font-family: Inter, "Noto Sans KR", -apple-system, system-ui, sans-serif; color: #fff; }
+    /* the frame (16:9, or 9:16 on a portrait screen), fitted to the window */
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    #stage { width: 100%; height: 100%; display: block; background: #191632; touch-action: none; cursor: grab; }
+    #stage.drag { cursor: grabbing; }
+    #stage.hover { cursor: pointer; }
+    .glass {
+      background: var(--glass); border: 1px solid var(--rim);
+      backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+      box-shadow: 0 12px 40px rgba(10, 0, 30, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+    .fade { transition: opacity .35s, transform .35s; }
+    .fade.hide { opacity: 0; pointer-events: none; }
+
+    /* time bar */
+    .bar { position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%); width: min(86%, 1000px); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 9px 14px 9px 9px; border-radius: 20px; user-select: none; -webkit-user-select: none; }
+    .bar.hide { transform: translate(-50%, 8px); }
+    .bar button, .zoom button, .card button { border: 0; cursor: pointer; color: #fff; }
+    #playBtn { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent); display: grid; place-items: center; box-shadow: 0 4px 16px rgba(255, 138, 76, 0.45); }
+    #playBtn svg { width: 18px; height: 18px; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg { position: relative; height: 100%; border-radius: 9px; overflow: hidden; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); box-sizing: border-box; font: 600 11px/32px Inter, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255, 255, 255, 0.88); padding-left: 9px; white-space: nowrap; }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 138, 76, 0.55), rgba(255, 138, 76, 0.85)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 190, 150, 0.9); }
+    .knob { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px #fff; pointer-events: none; }
+    .time { flex: none; font: 500 13px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; min-width: 104px; text-align: right; }
+
+    /* zoom buttons */
+    .zoom { position: absolute; right: 2.2%; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; }
+    .zoom button { width: 44px; height: 44px; background: transparent; font: 500 22px/1 "JetBrains Mono", monospace; }
+    .zoom button + button { border-top: 1px solid rgba(255, 255, 255, 0.2); }
+    .zoom button:hover { background: rgba(255, 255, 255, 0.12); }
+    .zoom button:disabled { opacity: 0.35; cursor: default; }
+
+    /* info card for a tapped object */
+    .card { position: absolute; left: 2.6%; bottom: calc(3% + 70px); width: min(320px, 70%); padding: 16px 18px 16px; border-radius: 20px; }
+    .card.hide { transform: translateY(10px); }
+    .card h3 { margin: 0 0 6px; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+    .card p { margin: 0; font-size: 14px; line-height: 1.5; color: rgba(255, 255, 255, 0.85); }
+    .card small { display: block; margin-top: 10px; font: 500 11px/1 "JetBrains Mono", monospace; letter-spacing: 0.12em; color: #ffc29e; text-transform: uppercase; }
+    .card button { position: absolute; top: 10px; right: 10px; width: 30px; height: 30px; border-radius: 10px; background: rgba(255, 255, 255, 0.14); font-size: 16px; }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 11px; } .bar { gap: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage"></canvas>
+    <div class="zoom glass fade" id="zoom" role="group" aria-label="확대/축소">
+      <button type="button" id="zoomIn" aria-label="확대">+</button>
+      <button type="button" id="zoomOut" aria-label="축소">−</button>
+    </div>
+    <div class="card glass fade hide" id="card" role="dialog" aria-live="polite">
+      <button type="button" id="cardClose" aria-label="닫기">×</button>
+      <h3 id="cardTitle"></h3><p id="cardText"></p><small id="cardTag"></small>
+    </div>
+    <div class="bar glass fade" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="20" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
+      <div class="time" id="time">00.00 / 20.00</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      Reading Nook — a 20 s 3D room.
+      Automatic motion (four camera views, day → sunset → night, small object motion) is a pure function of t:
+        window.renderAt(t) · window.ready (fonts + warm-up)
+      User input (swipe orbit with inertia, pinch/wheel zoom, double-tap return, tap to focus) is an offset
+      laid on top of the automatic camera, kept apart from t; ?ui=0 hides the UI and pins that offset to zero.
+      URL: ?t=8.5 hold a time · ?ui=0 capture mode · ?q=0.5 half resolution · ?ar=16:9 or 9:16 force the frame
+    */
+
+    const DURATION = 20, FPS = 60, ACCENT = "#ff8a4c";
+    const params = new URLSearchParams(location.search);
+    const CAPTURE = params.get("ui") === "0";
+    const portrait = params.get("ar") ? params.get("ar") === "9:16" : innerHeight > innerWidth;
+    const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080;
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+    const SANS = 'Inter, "Noto Sans KR", -apple-system, system-ui, sans-serif';
+
+    // ---------- helpers ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const col = (h) => new THREE.Color(h);
+
+    // ---------- frame size ----------
+    const frameEl = document.getElementById("frame");
+    function fitFrame() {
+      const s = Math.min(innerWidth / W, innerHeight / H);
+      frameEl.style.width = `${W * s}px`; frameEl.style.height = `${H * s}px`;
+    }
+    fitFrame(); addEventListener("resize", fitFrame);
+
+    // ---------- renderer ----------
+    const canvas = document.getElementById("stage");
+    canvas.width = RW; canvas.height = RH;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(1); renderer.setSize(RW, RH, false);
+    renderer.toneMapping = THREE.NoToneMapping; // tone mapping in the final pass
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 });
+    const bloomLevels = [2, 4, 8].map((d) => ({ a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }), b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }) }));
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 400);
+
+    // ---------- lighting keyframes over the 20 s loop: day → sunset → night → dawn ----------
+    const KEYS = [
+      { t: 0,    sun: [1.00, 0.96, 0.88], sunI: 3.2, el: 0.95, sky: [0.33, 0.58, 0.95], hor: [0.80, 0.88, 0.98], bgT: [0.20, 0.30, 0.52], bgB: [0.10, 0.12, 0.24], hemi: 1.15, lamp: 0.0, night: 0 },
+      { t: 4.5,  sun: [1.00, 0.95, 0.86], sunI: 3.0, el: 0.85, sky: [0.33, 0.58, 0.95], hor: [0.82, 0.88, 0.98], bgT: [0.20, 0.30, 0.52], bgB: [0.10, 0.12, 0.24], hemi: 1.1, lamp: 0.0, night: 0 },
+      { t: 8.6,  sun: [1.00, 0.52, 0.26], sunI: 2.4, el: 0.22, sky: [0.42, 0.30, 0.62], hor: [1.00, 0.55, 0.38], bgT: [0.24, 0.14, 0.36], bgB: [0.10, 0.06, 0.18], hemi: 0.7, lamp: 0.45, night: 0.15 },
+      { t: 12.0, sun: [0.55, 0.30, 0.45], sunI: 0.1, el: 0.02, sky: [0.06, 0.06, 0.20], hor: [0.16, 0.10, 0.28], bgT: [0.08, 0.06, 0.20], bgB: [0.03, 0.02, 0.08], hemi: 0.12, lamp: 1.0, night: 1 },
+      { t: 18.4, sun: [0.55, 0.30, 0.45], sunI: 0.0, el: 0.0, sky: [0.05, 0.05, 0.18], hor: [0.15, 0.10, 0.26], bgT: [0.08, 0.06, 0.20], bgB: [0.03, 0.02, 0.08], hemi: 0.1, lamp: 1.0, night: 1 },
+      { t: 20,   sun: [1.00, 0.96, 0.88], sunI: 3.2, el: 0.95, sky: [0.33, 0.58, 0.95], hor: [0.80, 0.88, 0.98], bgT: [0.20, 0.30, 0.52], bgB: [0.10, 0.12, 0.24], hemi: 1.15, lamp: 0.0, night: 0 },
+    ];
+    function lightAt(t) {
+      let i = 0; while (i < KEYS.length - 2 && t > KEYS[i + 1].t) i++;
+      const a = KEYS[i], b = KEYS[i + 1], k = smooth(prog(t, a.t, b.t));
+      const out = {};
+      for (const key of Object.keys(a)) if (key !== "t") out[key] = Array.isArray(a[key]) ? a[key].map((v, j) => lerp(v, b[key][j], k)) : lerp(a[key], b[key], k);
+      return out;
+    }
+
+    // backdrop: a gradient around the diorama, sky and stars beyond the window
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      uniforms: { uTop: { value: col("#334d85") }, uBot: { value: col("#14182e") }, uSky: { value: col("#5594f2") }, uHor: { value: col("#cde0fa") }, uNight: { value: 0 }, uWin: { value: V(-0.7, 0.25, -0.65).normalize() } },
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 uTop, uBot, uSky, uHor, uWin; uniform float uNight; varying vec3 vD;
+        float hash(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,37.719))) * 43758.5453); }
+        void main(){
+          vec3 d = normalize(vD);
+          vec3 c = mix(uBot, uTop, smoothstep(-0.4, 0.8, d.y));
+          // the sky seen through the window side
+          float w = smoothstep(0.35, 0.85, dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uWin.x, 0.0, uWin.z))));
+          vec3 sky = mix(uHor, uSky, smoothstep(-0.05, 0.6, d.y));
+          c = mix(c, sky, w * 0.85);
+          vec3 g = floor(d * 420.0);
+          c += step(0.9975, hash(g)) * uNight * 0.9 * (0.5 + 0.5 * hash(g + 3.0));
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 48, 24), skyMat);
+    scene.add(sky);
+    scene.environment = (() => { // soft studio environment for glass reflections
+      const pm = new THREE.PMREMGenerator(renderer), env = new THREE.Scene();
+      env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`, fragmentShader: `varying vec3 vD; void main(){ float y = vD.y * 0.5 + 0.5; vec3 c = mix(vec3(0.18,0.14,0.30), vec3(1.2,1.05,1.0), smoothstep(0.3, 1.0, y)); c += vec3(1.4,0.9,0.6) * exp((dot(vD, normalize(vec3(-0.6,0.3,-0.7))) - 1.0) * 6.0); gl_FragColor = vec4(c, 1.0); }` })));
+      return pm.fromScene(env, 0.04).texture;
+    })();
+
+    const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x6a4a50, 1.1); scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 3);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
+    Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: 1, far: 30 });
+    scene.add(sun, sun.target);
+
+    // ---------- materials ----------
+    const M = {
+      wall: new THREE.MeshStandardMaterial({ color: 0xf1e4de, roughness: 0.85 }),
+      wallIn: new THREE.MeshStandardMaterial({ color: 0xe9d8d2, roughness: 0.9 }),
+      wood: new THREE.MeshStandardMaterial({ color: 0x8b5a44, roughness: 0.55 }),
+      woodLight: new THREE.MeshStandardMaterial({ color: 0xc08a64, roughness: 0.6 }),
+      dark: new THREE.MeshStandardMaterial({ color: 0x2a2236, roughness: 0.7 }),
+      chair: new THREE.MeshStandardMaterial({ color: 0xd8dcb4, roughness: 0.9 }),
+      cushion: new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.95 }),
+      rug: new THREE.MeshStandardMaterial({ color: 0xece2d2, roughness: 1 }),
+      pot: new THREE.MeshStandardMaterial({ color: 0xf5f1ec, roughness: 0.5 }),
+      leaf: new THREE.MeshStandardMaterial({ color: 0x5f8a4b, roughness: 0.7, side: THREE.DoubleSide }),
+      metal: new THREE.MeshStandardMaterial({ color: 0xc9a46a, roughness: 0.3, metalness: 0.8 }),
+      porcelain: new THREE.MeshStandardMaterial({ color: 0xf7f4f2, roughness: 0.25 }),
+      tea: new THREE.MeshStandardMaterial({ color: 0x9a4f22, roughness: 0.2 }),
+      pouf: new THREE.MeshStandardMaterial({ color: 0x9fb0be, roughness: 0.95 }),
+      throwM: new THREE.MeshStandardMaterial({ color: 0xf0e8de, roughness: 1 }),
+      rose: new THREE.MeshStandardMaterial({ color: 0xb0313f, roughness: 0.6 }),
+    };
+    const stdMats = [...Object.values(M)];
+    const frosted = (o = {}) => new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.4, thickness: 0.3, ior: 1.45, clearcoat: 0.5, clearcoatRoughness: 0.25, envMapIntensity: 1.1, attenuationColor: col("#fff4ea"), attenuationDistance: 2, ...o });
+    const BOOKS_ = ["#c97b5a", "#d9a066", "#8e9aaf", "#b5838d", "#6d6875", "#e5989b", "#a3b18a", "#ddb892", "#7f5539"].map((h) => new THREE.MeshStandardMaterial({ color: h, roughness: 0.8 }));
+    const BOOKS = BOOKS_; stdMats.push(...BOOKS);
+
+    // ---------- geometry helpers ----------
+    function roundedShape(w, h, r) {
+      const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    }
+    function rbox(w, h, d, r, mat) { // soft rounded box
+      const b = Math.min(r, d / 2 - 0.001);
+      const geo = new THREE.ExtrudeGeometry(roundedShape(w - 2 * b, h - 2 * b, Math.min(r, (Math.min(w, h) - 2 * b) / 2 - 0.001)), { depth: d - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 4, curveSegments: 8 });
+      geo.translate(0, 0, -(d - 2 * b) / 2);
+      const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; return m;
+    }
+    // a vertical curved slab between radii rIn..rOut and world angles a0..a1 (x = r cos a, z = r sin a), from y0 to y1
+    function arcSlab(rIn, rOut, a0, a1, y0, y1, mat, seg = 48) {
+      const s = new THREE.Shape();
+      s.absarc(0, 0, rOut, -a0, -a1, true); s.absarc(0, 0, rIn, -a1, -a0, false); s.closePath();
+      const geo = new THREE.ExtrudeGeometry(s, { depth: y1 - y0, bevelEnabled: false, curveSegments: seg });
+      geo.rotateX(-Math.PI / 2); geo.translate(0, y0, 0);
+      const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; return m;
+    }
+    const polar = (r, a, y = 0) => V(r * Math.cos(a), y, r * Math.sin(a));
+    const faceCenter = (a) => Math.atan2(-Math.cos(a), -Math.sin(a)); // rotation.y so local +z points to the middle
+
+    // ---------- the room ----------
+    const room = new THREE.Group(); scene.add(room);
+    const pickables = []; // things you can tap
+    const info = (obj, title, text, tag) => { obj.userData.info = { title, text, tag }; pickables.push(obj); return obj; };
+    const AZ0 = 0.78;                                        // the default camera azimuth
+    const BACK = Math.atan2(-Math.cos(AZ0), -Math.sin(AZ0)); // world angle of the wall's middle
+    const R_IN = 2.7, R_OUT = 3.0, WALL_H = 4.0;
+    const A0 = BACK - 2.05, A1 = BACK - 0.5, A2 = BACK + 0.55, A3 = BACK + 2.0; // shelf | window | plain wall
+    const fwd = V(Math.sin(AZ0), 0, Math.cos(AZ0)), right = V(Math.cos(AZ0), 0, -Math.sin(AZ0)), back = fwd.clone().negate();
+    const at = (b, r, y = 0) => back.clone().multiplyScalar(b).addScaledVector(right, r).setY(y); // place by depth and sideways
+
+    // floor: a round deck of planks, on a darker plinth
+    {
+      const c = document.createElement("canvas"); c.width = c.height = 1024;
+      const g = c.getContext("2d"), r = seeded(4);
+      g.fillStyle = "#6e4532"; g.fillRect(0, 0, 1024, 1024);
+      for (let y = 0; y < 1024; y += 64) for (let x = -r() * 200; x < 1024; x += 220 + r() * 120) {
+        const w = 220 + r() * 120;
+        g.fillStyle = `hsl(${22 + r() * 8}, ${38 + r() * 10}%, ${44 + r() * 10}%)`; g.fillRect(x + 3, y + 3, w - 6, 58);
+        g.strokeStyle = "rgba(60,30,15,0.18)"; g.lineWidth = 2;
+        for (let k = 0; k < 5; k++) { g.beginPath(); g.moveTo(x + 6, y + 10 + k * 10 + r() * 4); g.bezierCurveTo(x + w * 0.3, y + 8 + k * 10, x + w * 0.6, y + 16 + k * 10, x + w - 6, y + 10 + k * 10); g.stroke(); }
+      }
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+      const deck = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 0.22, 96), [new THREE.MeshStandardMaterial({ color: 0x7a4b36, roughness: 0.7 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }), M.dark]);
+      stdMats.push(deck.material[0], deck.material[1]);
+      deck.position.y = -0.11; deck.receiveShadow = true; deck.castShadow = true; room.add(deck);
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.55, 0.35, 96), M.dark);
+      plinth.position.y = -0.4; plinth.receiveShadow = true; room.add(plinth);
+      info(deck, "나무 바닥", "둥근 원목 데크. 판재마다 결과 색을 조금씩 다르게 그렸습니다.", "FLOOR");
+    }
+
+    // curved wall in three parts: a shelf niche, a window, a plain wall with a ledge
+    let shelfMid, windowMid;
+    {
+      room.add(arcSlab(R_IN, R_OUT, A0, A1, 0, WALL_H, M.wall));
+      room.add(arcSlab(R_IN, R_OUT, A2, A3, 0, WALL_H, M.wall));
+      room.add(arcSlab(R_IN, R_OUT, A1, A2, 0, 1.05, M.wall));          // under the window
+      room.add(arcSlab(R_IN, R_OUT, A1, A2, 3.15, WALL_H, M.wall));     // over the window
+      room.add(arcSlab(R_IN - 0.16, R_OUT + 0.1, A0 - 0.03, A3 + 0.03, WALL_H, WALL_H + 0.18, M.wood)); // top ledge
+      room.add(arcSlab(R_IN - 0.42, R_IN, A1, A2, 1.05, 1.14, M.woodLight)); // window seat
+      // skirting
+      room.add(arcSlab(R_IN - 0.04, R_IN, A0, A3, 0, 0.16, M.woodLight));
+      // window: curved frosted-clear glass with thin mullions
+      const pane = arcSlab(R_IN + 0.12, R_IN + 0.16, A1, A2, 1.14, 3.15, frosted({ roughness: 0.12, thickness: 0.08, attenuationColor: col("#ffffff") }));
+      pane.castShadow = false; room.add(pane);
+      info(pane, "곡면 유리창", "투과 재질의 곡면 창. 낮에는 하늘빛이, 밤에는 별이 비칩니다.", "GLASS · TRANSMISSION");
+      for (const a of [A1 + 0.02, (A1 + A2) / 2, A2 - 0.02]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.05, 0.08), M.wall); m.position.copy(polar(R_IN + 0.1, a, 2.1)); m.rotation.y = faceCenter(a); room.add(m); }
+      const bar = arcSlab(R_IN + 0.06, R_IN + 0.16, A1, A2, 2.1, 2.16, M.wall); room.add(bar);
+      windowMid = polar(R_IN - 0.2, (A1 + A2) / 2, 2.0);
+
+      // shelf niche: frosted glass shelves and books
+      const r = seeded(17);
+      const shelfYs = [0.95, 1.7, 2.45, 3.2];
+      shelfYs.forEach((y) => {
+        const s = arcSlab(R_IN - 0.5, R_IN, A0 + 0.06, A1 - 0.06, y, y + 0.05, frosted({ roughness: 0.4, thickness: 0.05 }));
+        room.add(s);
+      });
+      const shelfGroup = new THREE.Group(); room.add(shelfGroup);
+      for (const y of shelfYs.slice(0, 3).concat([0.16])) {
+        let a = A0 + 0.12;
+        while (a < A1 - 0.18) {
+          const th = 0.1 + r() * 0.08, hgt = 0.46 + r() * 0.2, lean = r() < 0.12;
+          const b = new THREE.Mesh(new THREE.BoxGeometry(th, hgt, 0.34), BOOKS[Math.floor(r() * BOOKS.length)]);
+          const rr2 = R_IN - 0.24;
+          b.position.copy(polar(rr2, a, y + 0.05 + hgt / 2));
+          b.rotation.y = faceCenter(a); if (lean) b.rotation.z = 0.25;
+          b.castShadow = b.receiveShadow = true; shelfGroup.add(b);
+          a += (th + 0.012) / rr2 + (lean ? 0.06 : 0) + (r() < 0.08 ? 0.2 : 0);
+        }
+      }
+      shelfMid = polar(R_IN - 0.3, (A0 + A1) / 2, 2.0);
+      info(shelfGroup, "유리 선반 책장", "곡면 벽을 따라 놓인 반투명 유리 선반. 책은 두께와 높이를 매번 다르게 쌓았습니다.", "FROSTED GLASS · ROUGHNESS 0.4");
+      // a cactus on the top shelf
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.16, 20), M.pot); pot.position.copy(polar(R_IN - 0.25, A1 - 0.3, 3.33)); pot.castShadow = true; room.add(pot);
+      const cac = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.16, 6, 12), M.leaf); cac.position.copy(pot.position).add(V(0, 0.18, 0)); room.add(cac);
+    }
+
+    // string lights along the top inner edge
+    const bulbs = [];
+    {
+      const pts = [], hooks = [];
+      for (let a = A0 + 0.05; a <= A3 - 0.05 + 1e-6; a += (A3 - A0 - 0.1) / 9) hooks.push(a);
+      for (let i = 0; i < hooks.length - 1; i++) {
+        for (let k = 0; k <= 12; k++) {
+          const f = k / 12, a = lerp(hooks[i], hooks[i + 1], f);
+          pts.push(polar(R_IN - 0.18, a, WALL_H - 0.12 - Math.sin(Math.PI * f) * 0.28));
+        }
+        const f = 0.5, a = lerp(hooks[i], hooks[i + 1], f);
+        bulbs.push(polar(R_IN - 0.2, a, WALL_H - 0.12 - 0.28 - 0.16));
+        bulbs.push(polar(R_IN - 0.2, hooks[i], WALL_H - 0.12 - 0.12));
+      }
+      const wire = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x2a2030 }));
+      room.add(wire);
+    }
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false });
+    const bulbMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 14, 10), bulbMat, bulbs.length);
+    bulbs.forEach((p, i) => bulbMesh.setMatrixAt(i, new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)));
+    room.add(bulbMesh);
+    info(bulbMesh, "전구 줄", "벽 위쪽을 따라 늘어진 전구. 해가 지면 서서히 켜지고 블룸이 걸립니다.", "HDR · BLOOM");
+    const glowTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d"), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.25, "rgba(255,255,255,0.4)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+    const bulbGlows = bulbs.map((p) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(1, 0.8, 0.5).multiplyScalar(3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.position.copy(p); s.scale.setScalar(0.32); room.add(s); return s; });
+    const stringLights = [0.25, 0.75].map((f) => { const l = new THREE.PointLight(0xffc98a, 0, 7, 2); l.position.copy(polar(R_IN - 0.6, lerp(A0, A3, f), WALL_H - 0.5)); room.add(l); return l; });
+
+    // armchair facing the camera side
+    const chair = new THREE.Group();
+    {
+      const seat = rbox(1.25, 0.34, 1.05, 0.12, M.chair); seat.position.set(0, 0.46, 0.05);
+      const backR = rbox(1.25, 1.05, 0.3, 0.14, M.chair); backR.position.set(0, 1.05, -0.42); backR.rotation.x = -0.12;
+      const armL = rbox(0.26, 0.55, 1.05, 0.12, M.chair); armL.position.set(-0.68, 0.68, 0.02);
+      const armR = armL.clone(); armR.position.x = 0.68;
+      const base = rbox(1.3, 0.32, 1.0, 0.08, M.chair); base.position.set(0, 0.18, 0.02);
+      const pillow = rbox(0.55, 0.45, 0.16, 0.08, M.cushion); pillow.position.set(0.12, 0.88, -0.22); pillow.rotation.set(-0.25, 0, 0.12);
+      const book = rbox(0.42, 0.06, 0.3, 0.02, BOOKS[0]); book.position.set(-0.3, 1.62, -0.48); book.rotation.z = 0.08;
+      [seat, backR, armL, armR, base, pillow, book].forEach((m) => chair.add(m));
+      for (const [x, z] of [[-0.55, 0.42], [0.55, 0.42], [-0.55, -0.4], [0.55, -0.4]]) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.025, 0.06, 8), M.wood); l.position.set(x, 0.0, z); chair.add(l); }
+      chair.position.copy(at(1.05, -0.15)); chair.rotation.y = AZ0;
+      room.add(chair);
+      info(chair, "안락의자", "둥근 모서리 박스를 겹쳐 만든 의자. 쿠션과 읽던 책이 올려져 있습니다.", "READING NOOK");
+    }
+    // rug
+    { const rug = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.025, 64), M.rug); rug.position.copy(at(0.55, -0.1, 0.012)); rug.receiveShadow = true; room.add(rug); }
+
+    // floor lamp with a frosted glass shade
+    let lampLight, lampBulb, lampGlow, lampPos;
+    {
+      const lamp = new THREE.Group();
+      const baseD = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.05, 32), M.metal); baseD.position.y = 0.03;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.05, 12), M.metal); pole.position.y = 1.05;
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.55, 48, 1, false), frosted({ roughness: 0.4, thickness: 0.15, attenuationColor: col("#ffe8c8"), attenuationDistance: 0.6 }));
+      shade.position.y = 2.2;
+      lampBulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+      lampBulb.position.y = 2.12;
+      [baseD, pole, shade, lampBulb].forEach((m) => { m.castShadow = m !== lampBulb && m !== shade; lamp.add(m); });
+      lamp.position.copy(at(0.55, 1.25));
+      room.add(lamp);
+      lampPos = lamp.position.clone().add(V(0, 2.15, 0));
+      lampLight = new THREE.SpotLight(0xffc27a, 0, 9, 1.15, 0.6, 1.6);
+      lampLight.position.copy(lampPos); lampLight.target.position.copy(lamp.position).add(V(-0.2, 0, -0.2));
+      lampLight.castShadow = true; lampLight.shadow.mapSize.set(1024, 1024); lampLight.shadow.bias = -0.001;
+      room.add(lampLight, lampLight.target);
+      lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(1, 0.75, 0.45).multiplyScalar(2.2), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      lampGlow.position.copy(lampPos); lampGlow.scale.setScalar(0.95); room.add(lampGlow);
+      info(lamp, "유리 갓 스탠드", "반투명 유리 갓 안의 전구가 밤에 켜져 의자 쪽을 비춥니다.", "TRANSMISSION · ROUGHNESS 0.4");
+    }
+
+    // round side table: frosted glass top, wooden legs, a teapot and a cup
+    {
+      const table = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.07, 48), frosted({ roughness: 0.4, thickness: 0.07 }));
+      top.position.y = 0.62;
+      table.add(top);
+      for (let k = 0; k < 3; k++) { const a = (k / 3) * Math.PI * 2; const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.6, 10), M.wood); leg.position.set(Math.cos(a) * 0.26, 0.3, Math.sin(a) * 0.26); leg.rotation.set(Math.sin(a) * 0.12, 0, -Math.cos(a) * 0.12); leg.castShadow = true; table.add(leg); }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.015, 8, 40), M.wood); ring.rotation.x = Math.PI / 2; ring.position.y = 0.25; table.add(ring);
+      // teapot from a lathe profile
+      const prof = [[0, 0], [0.12, 0.005], [0.17, 0.05], [0.18, 0.12], [0.15, 0.2], [0.08, 0.24], [0.05, 0.25], [0.0, 0.25]].map(([x, y]) => new THREE.Vector2(x, y));
+      const pot = new THREE.Mesh(new THREE.LatheGeometry(prof, 32), M.porcelain); pot.position.set(0.08, 0.66, 0); pot.castShadow = true;
+      const lid = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), M.porcelain); lid.position.set(0.08, 0.93, 0);
+      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.18, 10), M.porcelain); spout.position.set(0.28, 0.8, 0); spout.rotation.z = -0.9;
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.016, 8, 20, Math.PI * 1.2), M.porcelain); handle.position.set(-0.11, 0.79, 0); handle.rotation.z = Math.PI * 0.4;
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 20), M.porcelain); cup.position.set(-0.2, 0.7, 0.18); cup.castShadow = true;
+      const tea = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.005, 20), M.tea); tea.position.set(-0.2, 0.735, 0.18);
+      [pot, lid, spout, handle, cup, tea].forEach((m) => table.add(m));
+      table.position.copy(at(-0.35, 0.55)); table.rotation.y = AZ0;
+      room.add(table);
+      info(table, "유리 사이드 테이블", "둥근 반투명 유리 상판 위에 찻주전자와 찻잔. 상판 너머로 다리가 흐리게 비칩니다.", "FROSTED GLASS");
+    }
+
+    // pouf with a throw, plant, book stacks, a vase on the window seat, succulents on the ledge
+    const leaves = [];
+    {
+      const pouf = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 0.42, 40), M.pouf); pouf.position.copy(at(-0.75, -1.45, 0.21)); pouf.castShadow = pouf.receiveShadow = true; room.add(pouf);
+      const thr = rbox(0.6, 0.05, 1.1, 0.02, M.throwM); thr.position.copy(pouf.position).add(V(0, 0.24, 0)); thr.rotation.y = AZ0 + 0.4; room.add(thr);
+      const pb = rbox(0.34, 0.07, 0.26, 0.02, BOOKS[5]); pb.position.copy(pouf.position).add(V(0.05, 0.3, 0.05)); pb.rotation.y = AZ0 - 0.3; room.add(pb);
+      info(pouf, "푸프와 담요", "의자 옆 낮은 푸프. 담요와 읽을 책을 올려 두었습니다.", "SOFT");
+
+      const plant = new THREE.Group();
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.48, 32), M.pot); pot.position.y = 0.24; pot.castShadow = true; plant.add(pot);
+      const r = seeded(8);
+      for (let k = 0; k < 11; k++) {
+        const L = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 1.1 + r() * 0.5, 1, 6), M.leaf);
+        L.geometry.translate(0, (1.1) / 2, 0);
+        const pos = L.geometry.attributes.position; for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); pos.setX(i, pos.getX(i) * (1 - y / 1.7)); pos.setZ(i, (y * y) * 0.12); }
+        L.geometry.computeVertexNormals();
+        const holder = new THREE.Group(); holder.position.y = 0.45; holder.rotation.y = (k / 11) * Math.PI * 2 + r(); holder.add(L); L.rotation.x = -0.15 - r() * 0.35;
+        L.castShadow = true; plant.add(holder); leaves.push({ L, base: L.rotation.x, ph: r() * 6 });
+      }
+      plant.position.copy(at(0.75, -2.05)); room.add(plant);
+      info(plant, "화분", "바람에 잎이 살짝 흔들리는 실내 식물.", "PLANT");
+
+      const r2 = seeded(31);
+      for (const [b, s, n] of [[-0.55, 1.55, 6], [-1.2, -0.55, 4], [0.15, 2.15, 3]]) {
+        let y = 0;
+        const stack = new THREE.Group();
+        for (let k = 0; k < n; k++) { const h = 0.07 + r2() * 0.04; const bk = rbox(0.42 + r2() * 0.1, h, 0.3 + r2() * 0.06, 0.015, BOOKS[Math.floor(r2() * BOOKS.length)]); bk.position.y = y + h / 2; bk.rotation.y = (r2() - 0.5) * 0.5; stack.add(bk); y += h; }
+        stack.position.copy(at(b, s)); room.add(stack);
+        info(stack, "쌓아 둔 책", "바닥에 아무렇게나 쌓은 책 더미. 시드 고정 난수라 언제 봐도 같은 모양입니다.", "SEEDED RANDOM");
+      }
+      // glass vase with a flower on the window seat
+      const vase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.34, 32), frosted({ roughness: 0.12, thickness: 0.1 }));
+      const vp = polar(R_IN - 0.22, (A1 + A2) / 2 + 0.12, 1.31); vase.position.copy(vp); room.add(vase);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 6), M.leaf); stem.position.copy(vp).add(V(0, 0.3, 0)); room.add(stem);
+      const bloom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.075, 1), M.rose); bloom.position.copy(vp).add(V(0, 0.57, 0)); room.add(bloom);
+      info(vase, "유리 꽃병", "창가 걸터앉는 자리의 유리 꽃병과 꽃 한 송이.", "GLASS");
+      // succulents on the top ledge
+      for (const [a, s] of [[A0 + 0.25, 1], [A0 + 0.42, 0.7], [A3 - 0.35, 0.85]]) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * s, 0.12 * s, 0.2 * s, 20), M.pot); p.position.copy(polar((R_IN + R_OUT) / 2, a, WALL_H + 0.18 + 0.1 * s)); p.castShadow = true; room.add(p);
+        for (let k = 0; k < 6; k++) { const lf = new THREE.Mesh(new THREE.ConeGeometry(0.05 * s, 0.22 * s, 6), M.leaf); lf.position.copy(p.position).add(V(Math.cos(k) * 0.05 * s, 0.14 * s, Math.sin(k) * 0.05 * s)); lf.rotation.set(Math.sin(k) * 0.6, 0, Math.cos(k) * 0.6); room.add(lf); }
+      }
+    }
+
+    // ---------- camera: four views, slow drift inside, exponential whips between ----------
+    const VIEWS = [
+      { name: "Overview", ko: "전체 보기", target: at(0, portrait ? 0 : -1.9, portrait ? 2.6 : 1.55), az: AZ0, el: 0.56, dist: 15.5 }, // room sits right of the title (below it on portrait)
+      // cameras stay on the open side of the room (within about ±60° of the front)
+      { name: "Bookshelf", ko: "책장", target: shelfMid.clone().setY(1.9), az: AZ0 + 0.62, el: 0.24, dist: 7.2 },
+      { name: "Window", ko: "창가", target: windowMid.clone().setY(1.9), az: AZ0 + 0.08, el: 0.2, dist: 7.6 },
+      { name: "Reading nook", ko: "독서 자리", target: chair.position.clone().lerp(lampPos.clone().setY(0), 0.35).setY(1.0), az: AZ0 + 0.32, el: 0.34, dist: 7.4 },
+    ];
+    const SPANS = [[0, 5], [5, 10], [10, 15], [15, 20]];
+    const HALF = 0.45;
+    const fitK = portrait ? 1.85 : 1; // a narrow frame needs the camera further back
+    function viewState(i, t) {
+      const v = VIEWS[i], [a, b] = SPANS[i], u = clamp((t - a) / (b - a));
+      return { target: v.target.clone(), az: v.az - 0.16 + 0.32 * u, el: v.el + 0.03 * Math.sin(u * Math.PI), dist: v.dist * fitK * (1 - 0.06 * u) };
+    }
+    function blend(A, B, k) {
+      const arc = Math.sin(Math.PI * k);
+      let daz = B.az - A.az; while (daz > Math.PI) daz -= Math.PI * 2; while (daz < -Math.PI) daz += Math.PI * 2;
+      return { target: A.target.clone().lerp(B.target, k), az: A.az + daz * k, el: lerp(A.el, B.el, k) + arc * 0.12, dist: lerp(A.dist, B.dist, k) * (1 + arc * 0.18) };
+    }
+    function autoCam(t) {
+      for (let i = 0; i < 4; i++) {
+        const b = SPANS[i][1];
+        const next = (i + 1) % 4, nextT = i === 3 ? 0 : b; // the last view whips back to the first, so the loop is seamless
+        if (t > b - HALF * 2 && i === 3) return blend(viewState(3, b - HALF * 2), viewState(0, 0), expoInOut((t - (b - HALF * 2)) / (HALF * 2)));
+        if (i < 3 && t > b - HALF && t < b + HALF) return blend(viewState(i, b - HALF), viewState(next, nextT + HALF), expoInOut((t - (b - HALF)) / (2 * HALF)));
+      }
+      return viewState(t < 5 ? 0 : t < 10 ? 1 : t < 15 ? 2 : 3, t);
+    }
+
+    // ---------- user offset: kept apart from t ----------
+    const user = { yaw: 0, pitch: 0, zoom: 1, vyaw: 0, vpitch: 0, focus: null, focusK: 0, focusDist: 4.2, returning: false };
+    const MIN_R = 3.75, MIN_Y = 4.6; // keep the camera out of the walls
+    const NO_USER = { yaw: 0, pitch: 0, zoom: 1, focus: null, focusK: 0, focusDist: 4 };
+    function placeCamera(c, user) {
+      const k = smooth(user.focusK);
+      const target = user.focus ? c.target.clone().lerp(user.focus, k) : c.target.clone();
+      let el = clamp(c.el + user.pitch, 0.06, 1.35);
+      // low down, stay on the open side so the curved wall never fills the view; from high above, go all the way round
+      const span = el > 0.85 ? Infinity : lerp(0.75, 1.5, prog(el, 0.55, 0.85));
+      let az = c.az + user.yaw, dev = az - AZ0; while (dev > Math.PI) dev -= Math.PI * 2; while (dev < -Math.PI) dev += Math.PI * 2;
+      if (Math.abs(dev) > span) { az = AZ0 + Math.sign(dev) * span; if (user !== NO_USER) { user.yaw = az - c.az; user.vyaw = 0; } }
+      let dist = c.dist * user.zoom; if (user.focus) dist = lerp(dist, user.focusDist * fitK, k);
+      const pos = target.clone().add(V(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(dist));
+      const hr = Math.hypot(pos.x, pos.z);
+      if (hr < MIN_R && pos.y < MIN_Y) { // inside the room's footprint and below the wall tops: push out through the open side
+        const out = V(pos.x, 0, pos.z); if (out.lengthSq() < 1e-4) out.copy(fwd); out.normalize().multiplyScalar(MIN_R);
+        pos.x = out.x; pos.z = out.z;
+      }
+      pos.y = Math.max(0.25, pos.y);
+      camera.position.copy(pos); camera.lookAt(target);
+    }
+
+    // ---------- HUD (camera-fixed, part of the frame): VIEW label and time of day ----------
+    const hud = document.createElement("canvas"); hud.width = W; hud.height = H;
+    const hg = hud.getContext("2d");
+    const hudTex = new THREE.CanvasTexture(hud);
+    function drawHud(t, L) {
+      hg.clearRect(0, 0, W, H);
+      const i = t < 5 ? 0 : t < 10 ? 1 : t < 15 ? 2 : 3, s = t - SPANS[i][0];
+      const inK = easeOutExpo(prog(s, 0.15, 0.75)), outK = prog(s, 4.35, 4.75);
+      const a = inK * (1 - outK);
+      const x = (portrait ? 70 : 110) - (1 - inK) * 120 - outK * 60, y = portrait ? 230 : 210;
+      hg.save(); hg.globalAlpha = a;
+      hg.font = `700 ${portrait ? 34 : 38}px ${SANS}`; hg.letterSpacing = "9px"; hg.fillStyle = ACCENT; hg.fillText(`VIEW 0${i + 1}`, x, y);
+      hg.letterSpacing = "-3px"; hg.font = `800 ${portrait ? 104 : 120}px ${SANS}`; hg.fillStyle = "#fff";
+      hg.shadowColor = "rgba(10,0,30,0.45)"; hg.shadowBlur = 30; hg.fillText(VIEWS[i].name, x - 4, y + (portrait ? 110 : 128));
+      hg.shadowBlur = 0; hg.letterSpacing = "0px"; hg.font = `500 ${portrait ? 32 : 34}px ${SANS}`; hg.fillStyle = "rgba(255,255,255,0.8)"; hg.fillText(VIEWS[i].ko, x, y + (portrait ? 166 : 188));
+      hg.restore();
+      // time of day, top right
+      // the clock follows the light: 07:00 → 23:00, then through the small hours back to 07:00 as the loop closes
+      const hours = (t < 18.4 ? 7 + (t / 18.4) * 16 : lerp(23, 31, prog(t, 18.4, DURATION))) % 24, hh = Math.floor(hours), mm = Math.floor((hours - hh) * 60);
+      const phase = t >= 18.4 ? "DAWN" : L.night > 0.6 ? "NIGHT" : L.lamp > 0.2 ? "SUNSET" : "DAY";
+      hg.save(); hg.textAlign = "right"; hg.font = `500 30px "JetBrains Mono", monospace`; hg.fillStyle = "rgba(255,255,255,0.85)";
+      hg.fillText(`${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`, W - (portrait ? 70 : 110), portrait ? 120 : 120);
+      hg.fillStyle = ACCENT; hg.font = `600 22px ${SANS}`; hg.letterSpacing = "6px"; hg.fillText(phase, W - (portrait ? 64 : 104), portrait ? 156 : 156);
+      hg.restore();
+      hudTex.needsUpdate = true;
+    }
+
+    // ---------- post: bright pass, blur pyramid, composite ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), quadScene = new THREE.Scene(); quadScene.add(quad);
+    const vs = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const brightMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(1.0, 1.8, l), 1.0); }` });
+    const blurMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv; void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+        c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+        c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703; gl_FragColor = vec4(c, 1.0); }` });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: { tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) }, uCA: { value: 0.0014 } },
+      vertexShader: vs,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uSeed, uCA; uniform vec2 uRes; varying vec2 vUv;
+        vec3 neutral(vec3 c){ const float start = 0.76, desat = 0.15; float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c; const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g); }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec2 d = vUv - 0.5; float r2 = dot(d, d); vec2 off = d * uCA * (0.4 + 3.0 * r2);
+          vec3 c = vec3(texture2D(tHdr, vUv + off).r, texture2D(tHdr, vUv).g, texture2D(tHdr, vUv - off).b);          // chromatic aberration
+          c += (texture2D(tB0, vUv).rgb * 0.55 + texture2D(tB1, vUv).rgb * 0.4 + texture2D(tB2, vUv).rgb * 0.35) * 0.45; // bloom on highlights
+          c = toSRGB(neutral(c));                                                                                      // Neutral tone mapping
+          vec4 h = texture2D(tHud, vUv); c = mix(c, h.rgb, h.a);                                      // camera-fixed label
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.2), 0.45);                                                 // vignette
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.04;                                                               // grain
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); };
+
+    // ---------- one frame ----------
+    const tmpC = new THREE.Color();
+    function renderAt(tIn, withUser = !CAPTURE) {
+      const t = clamp(tIn, 0, DURATION);
+      const L = lightAt(t);
+      // lights and sky
+      const sunDir = V(-0.65, 0, -0.62).normalize().multiplyScalar(Math.cos(L.el)).setY(Math.sin(L.el) + 0.08);
+      sun.position.copy(sunDir.clone().multiplyScalar(14)); sun.target.position.set(0, 0.8, 0);
+      sun.color.setRGB(...L.sun); sun.intensity = L.sunI;
+      hemi.intensity = L.hemi; hemi.color.setRGB(...L.sky).lerp(tmpC.setRGB(1, 1, 1), 0.5);
+      skyMat.uniforms.uTop.value.setRGB(...L.bgT); skyMat.uniforms.uBot.value.setRGB(...L.bgB);
+      skyMat.uniforms.uSky.value.setRGB(...L.sky); skyMat.uniforms.uHor.value.setRGB(...L.hor); skyMat.uniforms.uNight.value = L.night;
+      lampLight.intensity = 26 * L.lamp; lampBulb.material.color.setRGB(1, 0.85, 0.6).multiplyScalar(0.4 + 5.5 * L.lamp);
+      lampGlow.material.opacity = L.lamp; lampGlow.visible = L.lamp > 0.01;
+      bulbMat.color.setRGB(1, 0.92, 0.75).multiplyScalar(0.6 + 4.2 * L.lamp);
+      bulbGlows.forEach((g, i) => { g.material.opacity = L.lamp * (0.85 + 0.15 * Math.sin(t * 3 + i)); g.visible = L.lamp > 0.01; });
+      stringLights.forEach((l) => (l.intensity = 4 * L.lamp));
+      const envK = lerp(0.75, 0.1, L.night); stdMats.forEach((m) => (m.envMapIntensity = envK));
+      // small motion
+      leaves.forEach((lf) => (lf.L.rotation.x = lf.base + Math.sin(t * 1.4 + lf.ph) * 0.04));
+      // camera
+      const c = autoCam(t);
+      placeCamera(c, withUser ? user : NO_USER);
+      sky.position.copy(camera.position);
+      drawHud(t, L);
+      // render: scene -> HDR (MSAA) -> bloom -> composite
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
+      bloomLevels.forEach((lv, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = bloomLevels[i - 1].a.texture; pass(copyMat, lv.a); }
+        blurMat.uniforms.tSrc.value = lv.a.texture; blurMat.uniforms.uDir.value.set(1 / lv.a.width, 0); pass(blurMat, lv.b);
+        blurMat.uniforms.tSrc.value = lv.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / lv.a.height); pass(blurMat, lv.a);
+      });
+      const u = finalMat.uniforms;
+      u.tHdr.value = hdrRT.texture; u.tB0.value = bloomLevels[0].a.texture; u.tB1.value = bloomLevels[1].a.texture; u.tB2.value = bloomLevels[2].a.texture;
+      u.uSeed.value = (Math.round(t * FPS) * 7.13) % 1000;
+      pass(finalMat, null);
+    }
+
+    // ---------- start ----------
+    window.renderAt = (t) => renderAt(t, false); // the pure, t-only frame (no user offset)
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try { await Promise.race([Promise.all([document.fonts.load(`800 120px Inter`), document.fonts.load(`500 30px "JetBrains Mono"`), document.fonts.load(`500 34px "Noto Sans KR"`, "전체 보기")]), new Promise((r) => setTimeout(r, 3500))]); } catch (e) { /* system fonts */ }
+      for (const wt of [2, 7, 12, 17, 0]) renderAt(wt, false); // warm-up: every view, day and night
+    })();
+
+    // ---------- playback, time bar and input ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob"), timeEl = document.getElementById("time");
+    const playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon"), zoomEl = document.getElementById("zoom");
+    const card = document.getElementById("card");
+    if (CAPTURE) [bar, zoomEl, card].forEach((el) => (el.style.display = "none"));
+    const SEGMENTS = VIEWS.map((v, i) => [v.name, SPANS[i][0], SPANS[i][1]]);
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`;
+      track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => { segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`; segEls[i].classList.toggle("on", t >= a && t < b); });
+      const r = track.getBoundingClientRect(), idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - 3 * (SEGMENTS.length - 1)) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) { playing = v; playBtn.setAttribute("aria-label", v ? "Pause" : "Play"); playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>'; wake(); }
+    const draw = () => { renderAt(clockT); updateBar(clockT); };
+    function seek(t) { clockT = clamp(t, 0, DURATION); draw(); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (e) => { track.setPointerCapture(e.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(e.clientX)); });
+    track.addEventListener("pointermove", (e) => { if (scrubbing) seek(timeFromX(e.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub); track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); setPlaying(false); seek(clockT + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 1 / FPS)); } });
+    playBtn.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (e) => { if (e.target === track) return; if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); } });
+
+    // swipe orbit with inertia, pinch / wheel zoom, double-tap return, tap to focus
+    const pointers = new Map();
+    let pinch = 0, downAt = null, lastTap = 0;
+    const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    const ZMIN = 0.45, ZMAX = 1.7;
+    const setZoom = (z) => { user.zoom = clamp(z, ZMIN, ZMAX); zoomIn.disabled = user.zoom <= ZMIN + 1e-3; zoomOut.disabled = user.zoom >= ZMAX - 1e-3; if (!playing) draw(); };
+    const zoomIn = document.getElementById("zoomIn"), zoomOut = document.getElementById("zoomOut");
+    zoomIn.addEventListener("click", () => setZoom(user.zoom / 1.25)); zoomOut.addEventListener("click", () => setZoom(user.zoom * 1.25));
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(user.zoom * Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) pinch = span();
+      downAt = pointers.size === 1 ? { x: e.clientX, y: e.clientY, time: performance.now() } : null;
+      user.vyaw = user.vpitch = 0; user.returning = false; canvas.classList.add("drag");
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) { hoverPick(e); return; }
+      if (pointers.size >= 2) { p.x = e.clientX; p.y = e.clientY; const d = span(); if (pinch > 0) setZoom(user.zoom * (pinch / d)); pinch = d; return; }
+      const k = 3 / canvas.getBoundingClientRect().height;
+      user.vyaw = -(e.clientX - p.x) * k; user.vpitch = (e.clientY - p.y) * k;
+      user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.5, 0.8);
+      p.x = e.clientX; p.y = e.clientY;
+      if (!playing) draw();
+    });
+    const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    function pick(e) {
+      const r = canvas.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      // the first solid thing under the finger decides: a wall in front blocks what is behind it
+      const hit = raycaster.intersectObject(room, true).find((h) => !h.object.isSprite && !h.object.isLine);
+      if (!hit) return null;
+      let o = hit.object; while (o && !o.userData.info) o = o.parent;
+      return o ? { obj: o, point: hit.point } : null;
+    }
+    function hoverPick(e) { canvas.classList.toggle("hover", !!pick(e)); }
+    canvas.addEventListener("pointerup", (e) => {
+      pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; if (!pointers.size) canvas.classList.remove("drag");
+      if (!downAt) return;
+      const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y), quick = performance.now() - downAt.time < 300;
+      downAt = null;
+      if (moved > 8 || !quick) return;
+      const now = performance.now();
+      if (now - lastTap < 320) { goHome(); lastTap = 0; return; } // double tap: back to the automatic camera
+      lastTap = now;
+      const hit = pick(e);
+      if (hit) focusOn(hit); else closeCard();
+    });
+    canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; canvas.classList.remove("drag"); downAt = null; });
+
+    const box3 = new THREE.Box3();
+    function focusOn({ obj }) {
+      box3.setFromObject(obj); const c = box3.getCenter(new THREE.Vector3()), size = box3.getSize(new THREE.Vector3()).length();
+      user.focus = c; user.focusDist = clamp(size * 1.9 + 2.2, 3.2, 7); user.focusT = performance.now(); user.focusing = true;
+      const { title, text, tag } = obj.userData.info;
+      document.getElementById("cardTitle").textContent = title; document.getElementById("cardText").textContent = text; document.getElementById("cardTag").textContent = tag;
+      card.classList.remove("hide");
+    }
+    function closeCard() { card.classList.add("hide"); user.focusing = false; }
+    function goHome() { closeCard(); user.returning = true; }
+    document.getElementById("cardClose").addEventListener("click", closeCard);
+
+    // UI hides after 3 s without input while playing
+    let idle;
+    function wake() { [bar, zoomEl].forEach((el) => el.classList.remove("hide")); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing && !pointers.size) [bar, zoomEl].forEach((el) => el.classList.add("hide")); }, 3000); }
+    ["pointermove", "pointerdown", "keydown", "wheel"].forEach((ev) => addEventListener(ev, wake, { passive: true }));
+
+    window.ready.then(() => {
+      setZoom(1); updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); }
+      else wake();
+      if (CAPTURE) return; // capture: frames come from window.renderAt only
+      const tick = (now) => {
+        const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
+        // user offset dynamics run on real time, never on t
+        if (!pointers.size) { user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.5, 0.8); user.vyaw *= 0.93; user.vpitch *= 0.93; }
+        user.focusK = clamp(user.focusK + (user.focusing ? dt : -dt) / 0.6);
+        if (!user.focusing && user.focusK === 0) user.focus = null;
+        if (user.returning) { user.yaw *= 0.88; user.pitch *= 0.88; user.zoom += (1 - user.zoom) * 0.12; if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) < 0.002) { user.yaw = user.pitch = 0; user.zoom = 1; user.returning = false; setZoom(1); } }
+        if (playing) clockT = (clockT + dt) % DURATION;
+        draw();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>

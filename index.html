@@ -178,6 +178,12 @@
     .t-run b { position: absolute; left: 22px; bottom: 18px; font: 400 44px/0.92 Anton, Impact, "Arial Narrow", sans-serif; color: #fff; letter-spacing: 0.01em; transform: skewX(-6deg); }
     .t-run i { font-style: normal; background: linear-gradient(90deg, #ff6a2b, #ff2d95); -webkit-background-clip: text; background-clip: text; color: transparent; border-bottom: 5px solid #b6ff2e; }
 
+    /* thumbnail: reading nook */
+    .t-room { background: radial-gradient(circle at 50% 60%, #3a2d5c, #15122a 70%); }
+    .t-room .wall { position: absolute; left: 50%; top: 16%; width: 150px; height: 120px; transform: translateX(-50%); border: 14px solid #efe2dc; border-bottom: 0; border-radius: 80px 80px 0 0; box-shadow: inset 0 0 0 4px #8b5a44; }
+    .t-room .wall::after { content: ""; position: absolute; left: -26px; right: -26px; bottom: -34px; height: 36px; border-radius: 50%; background: linear-gradient(#c08a64, #7a4b36); }
+    .t-room .lamp { position: absolute; left: 60%; top: 44%; width: 26px; height: 20px; border-radius: 6px 6px 3px 3px; background: rgba(255, 235, 200, 0.85); box-shadow: 0 0 26px 10px rgba(255, 190, 110, 0.6); }
+
     footer { color: var(--muted); font-size: 0.85rem; }
     kbd {
       font: inherit; font-size: 0.8rem;
@@ -238,6 +244,7 @@
       { path: "/globe", file: "globe.html", title: "유리 지구본", desc: "점으로 그린 대륙과 빛나는 경로가 있는 유리 지구본이 돌아갑니다. 끌어서 돌리고, 핀치·휠·더블탭으로 확대할 수 있습니다.", thumb: '<div class="thumb t-globe"><span class="ball"></span></div>' },
       { path: "/idea-to-app", file: "claude-code-idea-to-app.html", title: "Idea → App", desc: "15초 글래스모피즘 설명 장면. 채팅·계획·코드·출시 네 장면을 카메라가 통과하고, 아래 시간 바로 원하는 장면을 바로 볼 수 있습니다.", thumb: '<div class="thumb t-ita"><span class="pane"></span><b>Idea <i>→</i> App</b></div>' },
       { path: "/run", file: "kinetic-run.html", title: "Run Your City", desc: "12초 키네틱 타이포그래피. 도시를 깨워라부터 RUN YOUR CITY까지, 모션 블러·줌 블러·RGB 분리 후처리가 들어갑니다.", thumb: '<div class="thumb t-run"><b>RUN YOUR<br><i>CITY.</i></b></div>' },
+      { path: "/room", file: "room-3d.html", title: "Reading Nook 3D", desc: "곡면 책장과 창이 있는 3D 독서 공간. 20초 동안 낮→노을→밤, 시점 4개. 끌어서 돌리고, 물건을 누르면 다가갑니다.", thumb: '<div class="thumb t-room"><span class="wall"></span><span class="lamp"></span></div>' },
     ];
 
     const $ = (id) => document.getElementById(id);

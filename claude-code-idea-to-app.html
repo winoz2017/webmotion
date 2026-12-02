@@ -665,7 +665,7 @@
           c += bloom * uBloom;
           c = toSRGB(neutral(c));
           vec4 h = texture2D(tHud, vUv);
-          c = mix(c, h.rgb / max(h.a, 1e-4), h.a);                         // camera-fixed overlay
+          c = mix(c, h.rgb, h.a);                         // camera-fixed overlay
           c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.38);   // vignette
           c += (hash(vUv * uRes + uSeed) - 0.5) * 0.045;                   // film grain
           gl_FragColor = vec4(c, 1.0);
