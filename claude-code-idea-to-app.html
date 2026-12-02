@@ -7,17 +7,68 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
-    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; }
     /* the 1920x1080 frame, letterboxed to fit any window */
-    #stage {
+    #frame {
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9;
-      display: block; background: #05040a; cursor: pointer;
     }
+    #stage { width: 100%; height: 100%; display: block; background: #241446; cursor: pointer; }
+
+    /* time bar: an HTML overlay, never part of the rendered frame */
+    .bar {
+      position: absolute; left: 50%; bottom: 3.2%; transform: translateX(-50%);
+      width: min(86%, 1100px); box-sizing: border-box;
+      display: flex; align-items: center; gap: 14px;
+      padding: 10px 16px 10px 10px; border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+      box-shadow: 0 12px 40px rgba(10, 0, 30, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      color: #fff; user-select: none; -webkit-user-select: none;
+      transition: opacity .35s, transform .35s;
+    }
+    .bar.hide { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+    .bar button {
+      flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; cursor: pointer;
+      background: #ff8a4c; color: #fff; display: grid; place-items: center;
+      box-shadow: 0 4px 16px rgba(255, 138, 76, 0.45);
+    }
+    .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .bar button svg { width: 18px; height: 18px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg {
+      position: relative; height: 100%; border-radius: 9px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); box-sizing: border-box;
+      font: 600 11px/32px -apple-system, Inter, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.85); padding-left: 9px; white-space: nowrap; text-overflow: clip;
+    }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 138, 76, 0.55), rgba(255, 138, 76, 0.85)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 180, 140, 0.9); }
+    .knob {
+      position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px;
+      background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); pointer-events: none;
+    }
+    .time { flex: none; font: 500 14px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; font-variant-numeric: tabular-nums; min-width: 112px; text-align: right; }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 12px; } .bar { gap: 8px; } }
   </style>
 </head>
 <body>
-  <canvas id="stage" width="1920" height="1080"></canvas>
+  <div id="frame">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="bar" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="15" tabindex="0">
+        <div class="segs" id="segs"></div>
+        <div class="knob" id="knob"></div>
+      </div>
+      <div class="time" id="time">00.00 / 15.00</div>
+    </div>
+  </div>
 
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
@@ -31,8 +82,8 @@
       Every frame is a pure function of t (seconds), so renderAt(t) always gives the same picture:
         window.renderAt(t)   draw the frame at time t
         window.ready         resolves once fonts and textures are in place
-      URL options: ?t=7.2 freeze on a time · ?q=0.5 render at half resolution
-      Playback: click or Space pauses, arrow keys step 1/60 s.
+      URL options: ?t=7.2 hold one time · ?q=0.5 half resolution · ?ui=0 hide the time bar
+      Playback: the time bar (drag to scrub), click or Space to pause, arrow keys step 1/60 s.
     */
 
     const DURATION = 15, FPS = 60, W = 1920, H = 1080;
@@ -69,20 +120,21 @@
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(40, W / H, 0.05, 600);
 
-    // ---------- dome: dark space lit by huge soft colour masses ----------
+    // ---------- dome: violet above, blue below, a warm glow on the left ----------
     const domeMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.085 } },
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 1.0 } },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `uniform float uGain; varying vec3 vD;
         vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
         void main(){
           vec3 d = normalize(vD);
-          vec3 c = vec3(0.010, 0.008, 0.022);
-          c += blob(d, vec3(-0.75, 0.45, -0.55), vec3(0.42, 0.14, 0.85), 3.2);  // purple
-          c += blob(d, vec3( 0.80, -0.15, -0.55), vec3(1.00, 0.40, 0.12), 3.6); // orange
-          c += blob(d, vec3( 0.15, 0.75, -0.65), vec3(0.10, 0.30, 1.00), 3.0);  // blue
-          c += blob(d, vec3(-0.20, -0.55, -0.80), vec3(0.95, 0.22, 0.55), 4.0); // pink
-          c += blob(d, vec3( 0.30, 0.10, 0.95), vec3(0.30, 0.18, 0.70), 2.5);   // behind the camera, for reflections
+          float up = d.y * 0.5 + 0.5;
+          vec3 c = mix(vec3(0.025, 0.05, 0.19), vec3(0.15, 0.055, 0.33), smoothstep(0.25, 0.75, up)); // blue low, violet high
+          c += blob(d, vec3(-0.95, -0.15, -0.35), vec3(0.40, 0.07, 0.05), 3.2);  // warm red-orange, left
+          c += blob(d, vec3( 0.75, -0.45, -0.50), vec3(0.02, 0.12, 0.40), 3.0);  // deep blue, lower right
+          c += blob(d, vec3(-0.10,  0.70, -0.70), vec3(0.16, 0.06, 0.34), 2.6);  // violet, top
+          c += blob(d, vec3( 0.95,  0.20, -0.20), vec3(0.20, 0.05, 0.30), 3.0);  // magenta, right
+          c += blob(d, vec3( 0.30,  0.10,  0.95), vec3(0.22, 0.10, 0.40), 2.0);  // behind the camera, for reflections
           gl_FragColor = vec4(c * uGain, 1.0);
         }`,
     });
@@ -92,12 +144,12 @@
     {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
-      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.75; // glass reflects a brighter dome
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 2.2; // glass reflects a brighter dome
       envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
       scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
     }
-    scene.add(new THREE.AmbientLight(0xffffff, 0.15));
-    const key = new THREE.DirectionalLight(0xffe6d6, 1.2); key.position.set(-6, 10, 8); scene.add(key);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+    const key = new THREE.DirectionalLight(0xffe6d6, 1.4); key.position.set(-6, 10, 8); scene.add(key);
 
     // ---------- glass panels ----------
     function roundedShape(w, h, r) {
@@ -110,17 +162,17 @@
     }
     const frosted = (opts = {}) => new THREE.MeshPhysicalMaterial({
       color: 0xffffff, metalness: 0, roughness: 0.4, transmission: 1, thickness: 0.35, ior: 1.45,
-      clearcoat: 0.4, clearcoatRoughness: 0.3, envMapIntensity: 1.1,
-      attenuationColor: new THREE.Color(0xefe8ff), attenuationDistance: 2.5, ...opts,
+      clearcoat: 0.5, clearcoatRoughness: 0.25, envMapIntensity: 1.2,
+      attenuationColor: new THREE.Color(0xf3eeff), attenuationDistance: 2.5, ...opts,
     });
     function glassPanel(w, h, depth = 0.12, r = 0.22, mat = frosted()) {
-      const geo = new THREE.ExtrudeGeometry(roundedShape(w, h, r), { depth, bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.035, bevelSegments: 4, curveSegments: 14 });
+      const geo = new THREE.ExtrudeGeometry(roundedShape(w, h, r), { depth, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 5, curveSegments: 16 });
       geo.translate(0, 0, -depth / 2);
       return new THREE.Mesh(geo, mat);
     }
-    // a canvas texture drawn on a plane just in front of a panel, redrawn every frame
+    // a canvas texture on a plane just in front of a panel, redrawn every frame from the scene's local time
     const uiLayers = [];
-    function uiLayer(w, h, ppu, draw, { z = 0, live = true } = {}) {
+    function uiLayer(w, h, ppu, draw, { z = 0, live = true, step = -1 } = {}) {
       const c = document.createElement("canvas");
       c.width = Math.round(w * ppu); c.height = Math.round(h * ppu);
       const g = c.getContext("2d");
@@ -128,11 +180,11 @@
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
-      mat.color.setScalar(0.94); // keep UI white just under the bloom threshold
+      mat.color.setScalar(0.95); // keep UI white just under the bloom threshold
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       mesh.position.z = z;
       mesh.renderOrder = 10;
-      const layer = { c, g, tex, draw, mesh, live, w: c.width, h: c.height, drawn: false };
+      const layer = { c, g, tex, draw, mesh, live, step, w: c.width, h: c.height, drawn: false };
       uiLayers.push(layer);
       return layer;
     }
@@ -143,29 +195,24 @@
       g.save(); g.globalAlpha *= alpha; g.font = `${weight} ${size}px ${font}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = base;
       g.letterSpacing = `${spacing}px`; g.fillText(str, x, y); g.restore();
     }
-    function glassCard(g, x, y, w, h, r, { fill = "rgba(255,255,255,0.07)", stroke = "rgba(255,255,255,0.75)", lw = 2.5 } = {}) {
+    // frosted surface on the canvas: soft fill, top sheen, bright rim
+    function glassFace(g, x, y, w, h, r, { fill = "rgba(255,255,255,0.10)", rim = "rgba(255,255,255,0.85)", lw = 3 } = {}) {
       rr(g, x, y, w, h, r); g.fillStyle = fill; g.fill();
-      const sheen = g.createLinearGradient(x, y, x, y + h); sheen.addColorStop(0, "rgba(255,255,255,0.10)"); sheen.addColorStop(0.4, "rgba(255,255,255,0)");
+      const sheen = g.createLinearGradient(x, y, x, y + h); sheen.addColorStop(0, "rgba(255,255,255,0.16)"); sheen.addColorStop(0.45, "rgba(255,255,255,0.02)"); sheen.addColorStop(1, "rgba(255,255,255,0.05)");
       g.fillStyle = sheen; g.fill();
-      g.lineWidth = lw; g.strokeStyle = stroke; g.stroke();
+      const edge = g.createLinearGradient(x, y, x + w, y + h); edge.addColorStop(0, rim); edge.addColorStop(0.5, "rgba(255,255,255,0.35)"); edge.addColorStop(1, rim);
+      g.lineWidth = lw; g.strokeStyle = edge; g.stroke();
     }
     const blink = (t) => (Math.floor(t * 2.4) % 2 === 0 ? 1 : 0);
 
-    // step label: orange "STEP 0X" and a large white word, a still texture above each scene
-    function stepLabel(step, word) {
-      const L = uiLayer(5.6, 1.15, 220, (g, w, h) => {
-        text(g, `STEP ${step}`, w / 2, 58, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 10 });
-        text(g, word, w / 2, 205, { size: 118, weight: 700, color: "#fff", align: "center", spacing: -2 });
-      }, { live: false });
-      L.mesh.position.set(0, 2.02, 0);
-      return L.mesh;
-    }
-
     // ---------- the four scenes, each at its own place in space ----------
-    const SCENES = [V(0, 0, 0), V(9.5, 1.2, -6), V(19.5, -0.4, -2.5), V(29, 0.9, -10.5)];
+    const SCENES = [V(0, 0, 0), V(12, 1.2, -6), V(24, -0.4, -2.5), V(35, 0.9, -10.5)];
     const SPANS = [[0, 3], [3, 6], [6, 9.75], [9.75, 12.5]];
+    const STARTS = [0, 3, 6, 10]; // when each scene's own clock starts
     const groups = SCENES.map((p) => { const g = new THREE.Group(); g.position.copy(p); scene.add(g); return g; });
     const glows = []; // HDR sprites that feed the bloom
+    const movers = []; // objects that slide in and float
+    const labels = [];
 
     const glowTex = (() => {
       const c = document.createElement("canvas"); c.width = c.height = 128;
@@ -179,331 +226,314 @@
       s.scale.setScalar(size); s.renderOrder = 20; return s;
     }
 
-    // ===== STEP 01 · Describe it — chat (0–3 s) =====
+    // step label on the left: orange "STEP 0X" over a large white word; nearer the camera than the object for parallax
+    function stepLabel(i, step, word, x, y) {
+      const L = uiLayer(6, 1.25, 220, (g, w, h) => {
+        text(g, `STEP ${step}`, 8, 62, { size: 44, weight: 700, color: ACCENT, spacing: 8 });
+        text(g, word, 2, 222, { size: 132, weight: 700, color: "#fff", spacing: -3 });
+      }, { live: false, step: i });
+      L.mesh.position.set(x + 3, y, 0.7);
+      groups[i].add(L.mesh);
+      labels.push({ mesh: L.mesh, i, base: L.mesh.position.clone() });
+    }
+    // an object that enters from depth with a turn, then floats and sways
+    function mover(i, obj, pos, rot, { from = V(0.8, -0.3, -2.4), turn = 0.7, delay = 0 } = {}) {
+      obj.position.copy(pos); obj.rotation.set(rot.x, rot.y, rot.z);
+      groups[i].add(obj);
+      movers.push({ obj, i, pos: pos.clone(), rot: rot.clone(), from, turn, delay, ph: i * 1.7 });
+      return obj;
+    }
+    // small clear glass bubbles around each scene
+    const bubbleMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.02, thickness: 0.25, ior: 1.33, iridescence: 0.7, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 500], clearcoat: 1, envMapIntensity: 1.8, specularIntensity: 1 });
+    const bubbleGeo = new THREE.SphereGeometry(1, 40, 28);
+    const bubbles = [];
+    function addBubbles(i, list) {
+      list.forEach(([x, y, z, r], k) => {
+        const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+        b.scale.setScalar(r); b.position.set(x, y, z);
+        groups[i].add(b);
+        bubbles.push({ b, base: V(x, y, z), ph: k * 1.3 + i });
+      });
+    }
+    // soft bokeh dots behind each scene
+    function addBokeh(i, seed) {
+      const rnd = seeded(seed), N = 11;
+      const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const m4 = new THREE.Matrix4();
+      for (let k = 0; k < N; k++) {
+        const s = 0.5 + rnd() * 0.9;
+        m4.compose(V(-6 + rnd() * 12, -3 + rnd() * 6, -2.5 - rnd() * 4), new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(k, m4);
+        dots.setColorAt(k, rnd() < 0.7 ? new THREE.Color(1.1, 1.9, 4.2) : new THREE.Color(4, 1.9, 0.9));
+      }
+      groups[i].add(dots);
+    }
+
+    // ===== STEP 01 · Describe it — a glass prompt bar (0–3 s) =====
     const PROMPT = "Build me a habit tracker with streaks.";
     const REPLY = "On it. Here’s the plan.";
     {
-      const G = groups[0];
-      G.add(stepLabel("01", "Describe it"));
-      const panel = glassPanel(4.8, 3.0); panel.position.y = -0.4; G.add(panel);
-      const ui = uiLayer(4.8, 3.0, 220, (g, w, h, s) => {
-        glassCard(g, 6, 6, w - 12, h - 12, 46);
-        // header
-        g.fillStyle = ACCENT; g.beginPath(); g.arc(58, 62, 9, 0, Math.PI * 2); g.fill();
-        text(g, "Claude Code", 82, 72, { size: 30, weight: 600 });
-        text(g, "~/habit-tracker", w - 50, 72, { size: 26, weight: 500, color: "rgba(255,255,255,0.55)", align: "right", font: MONO });
-        g.fillStyle = "rgba(255,255,255,0.18)"; g.fillRect(36, 104, w - 72, 2);
-
+      stepLabel(0, "01", "Describe it", -3.6, 1.5);
+      const bar = new THREE.Group();
+      bar.add(glassPanel(6.7, 1.12, 0.16, 0.56));
+      const ui = uiLayer(6.7, 1.12, 220, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, (h - 6) / 2);
         const sent = s >= 1.72;
-        // user bubble rises from the input once sent
-        if (sent) {
-          const k = easeOutExpo(prog(s, 1.72, 2.1));
-          const bw = 760, bh = 80, bx = w - 46 - bw, by = lerp(h - 150, 140, k);
-          g.save(); g.globalAlpha = k;
-          rr(g, bx, by, bw, bh, 38); g.fillStyle = "rgba(255,138,76,0.28)"; g.fill(); g.strokeStyle = ACCENT; g.lineWidth = 2.5; g.stroke();
-          text(g, PROMPT, bx + 30, by + 51, { size: 34, weight: 500 });
-          g.restore();
-        }
-        // assistant bubble: typing dots, then the reply
-        if (s >= 2.0) {
-          const k = easeOutExpo(prog(s, 2.0, 2.3));
-          const bx = 46, by = 250, bw = s < 2.4 ? 150 : 520, bh = 80;
-          g.save(); g.globalAlpha = k;
-          rr(g, bx, by + (1 - k) * 20, bw, bh, 38); g.fillStyle = "rgba(255,255,255,0.10)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.7)"; g.lineWidth = 2.5; g.stroke();
-          if (s < 2.4) {
-            for (let i = 0; i < 3; i++) {
-              const a = 0.35 + 0.65 * Math.max(0, Math.sin((s * 7 - i * 0.9)));
-              g.fillStyle = `rgba(255,255,255,${a})`; g.beginPath(); g.arc(bx + 44 + i * 30, by + 38 - a * 6, 8, 0, Math.PI * 2); g.fill();
-            }
-          } else {
-            const n = Math.floor(REPLY.length * prog(s, 2.4, 2.75));
-            text(g, REPLY.slice(0, n), bx + 30, by + 51, { size: 34, weight: 500 });
+        const typed = PROMPT.slice(0, Math.floor(PROMPT.length * prog(s, 0.3, 1.5)));
+        if (typed) text(g, typed, 64, h / 2 + 23, { size: 64, weight: 500, color: sent ? "rgba(255,255,255,0.75)" : "#fff" });
+        else text(g, "Describe your app…", 64, h / 2 + 23, { size: 64, weight: 400, color: "rgba(255,255,255,0.5)" });
+        if (!sent && blink(s)) { g.font = `500 64px ${SANS}`; g.fillStyle = "#fff"; g.fillRect(64 + (typed ? g.measureText(typed).width + 6 : 0), h / 2 - 34, 4, 70); }
+        // send button: lights up as the prompt goes
+        const glow = prog(s, 1.5, 1.62) * (1 - prog(s, 2.0, 2.4));
+        const bx = w - 104, by = h / 2;
+        g.save(); g.shadowColor = ACCENT; g.shadowBlur = 50 * glow;
+        g.fillStyle = glow > 0.05 ? "#ff9a62" : "rgba(255,138,76,0.78)"; g.beginPath(); g.arc(bx, by, 74, 0, Math.PI * 2); g.fill(); g.restore();
+        g.strokeStyle = "rgba(40,20,30,0.85)"; g.lineWidth = 8; g.lineCap = "round"; g.lineJoin = "round";
+        g.beginPath(); g.moveTo(bx, by + 30); g.lineTo(bx, by - 28); g.moveTo(bx - 24, by - 4); g.lineTo(bx, by - 30); g.lineTo(bx + 24, by - 4); g.stroke();
+      }, { z: 0.13, step: 0 });
+      bar.add(ui.mesh);
+      const sendGlow = glowSprite(new THREE.Color(1, 0.55, 0.3).multiplyScalar(5), 1.4);
+      sendGlow.position.set(6.7 / 2 - 104 / 220, 0, 0.25);
+      bar.add(sendGlow);
+      glows.push({ sprite: sendGlow, at: (t) => prog(t, 1.5, 1.62) * (1 - prog(t, 2.0, 2.4)) });
+      mover(0, bar, V(0.35, -0.25, 0), V(0.06, -0.12, 0));
+
+      // reply bubble: typing dots, then the answer
+      const reply = new THREE.Group();
+      reply.add(glassPanel(4.6, 0.86, 0.1, 0.43));
+      const rui = uiLayer(4.6, 0.86, 220, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, (h - 6) / 2, { fill: "rgba(255,255,255,0.12)" });
+        g.fillStyle = ACCENT; g.beginPath(); g.arc(58, h / 2, 14, 0, Math.PI * 2); g.fill();
+        if (s < 2.4) {
+          for (let k = 0; k < 3; k++) {
+            const a = 0.35 + 0.65 * Math.max(0, Math.sin(s * 7 - k * 0.9));
+            g.fillStyle = `rgba(255,255,255,${a})`; g.beginPath(); g.arc(112 + k * 40, h / 2 - a * 8, 11, 0, Math.PI * 2); g.fill();
           }
-          g.restore();
+        } else {
+          text(g, REPLY.slice(0, Math.floor(REPLY.length * prog(s, 2.4, 2.75))), 96, h / 2 + 18, { size: 50, weight: 500 });
         }
-        // input bar with typed prompt and blinking caret
-        const ix = 36, iy = h - 132, iw = w - 72, ih = 96;
-        rr(g, ix, iy, iw, ih, 48); g.fillStyle = "rgba(255,255,255,0.09)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
-        const typed = sent ? "" : PROMPT.slice(0, Math.floor(PROMPT.length * prog(s, 0.3, 1.5)));
-        if (typed) text(g, typed, ix + 36, iy + 61, { size: 35, weight: 500 });
-        else text(g, sent ? "Reply…" : "Describe what you want to build…", ix + 36, iy + 60, { size: 32, weight: 400, color: "rgba(255,255,255,0.45)" });
-        if (!sent && blink(s)) {
-          g.font = `500 35px ${SANS}`; const cx = ix + 36 + (typed ? g.measureText(typed).width + 4 : 0);
-          g.fillStyle = ACCENT; g.fillRect(cx, iy + 28, 3, 42);
-        }
-        // send button
-        const glow = prog(s, 1.5, 1.62) * (1 - prog(s, 1.95, 2.3));
-        g.save(); g.shadowColor = ACCENT; g.shadowBlur = 40 * glow;
-        g.fillStyle = glow > 0.05 ? ACCENT : "rgba(255,138,76,0.55)"; g.beginPath(); g.arc(ix + iw - 50, iy + ih / 2, 32, 0, Math.PI * 2); g.fill(); g.restore();
-        g.strokeStyle = "#fff"; g.lineWidth = 4.5; g.lineCap = "round"; g.lineJoin = "round";
-        const bx = ix + iw - 50, byy = iy + ih / 2;
-        g.beginPath(); g.moveTo(bx, byy + 14); g.lineTo(bx, byy - 13); g.moveTo(bx - 12, byy - 2); g.lineTo(bx, byy - 14); g.lineTo(bx + 12, byy - 2); g.stroke();
-      }, { z: 0.11 });
-      ui.mesh.position.y = -0.4; G.add(ui.mesh);
-      // HDR glow on the send button so only it blooms
-      const sendGlow = glowSprite(new THREE.Color(1, 0.54, 0.3).multiplyScalar(6), 0.9);
-      sendGlow.position.set(4.8 / 2 - (36 + 50) / 220, -0.4 - 1.5 + (132 - 48) / 220, 0.2);
-      G.add(sendGlow);
-      glows.push({ sprite: sendGlow, at: (t) => prog(t, 1.5, 1.62) * (1 - prog(t, 1.95, 2.3)) });
+      }, { z: 0.1, step: 0 });
+      reply.add(rui.mesh);
+      mover(0, reply, V(-0.9, -1.6, 0.25), V(0.04, -0.08, 0), { delay: 2.0, from: V(-0.4, -0.4, -1.2), turn: 0.3 });
+      addBubbles(0, [[-4.3, -1.7, 0.6, 0.2], [4.3, 1.55, -0.6, 0.3], [4.8, -1.5, 0.4, 0.17], [1.9, 1.85, -1.3, 0.13], [-2.3, -2.35, -0.6, 0.11]]);
+      addBokeh(0, 11);
     }
 
-    // ===== STEP 02 · Plan it — stacked cards and five tasks (3–6 s) =====
-    const TASKS = ["Scaffold React + Vite app", "Model habits and daily check-ins", "Write the streak logic", "Build the habit list UI", "Add charts and tests"];
+    // ===== STEP 02 · Plan it — a stack of frosted cards, five tasks (3–6 s) =====
+    const TASKS = ["Design the data model", "Habit list UI", "Streaks + stats", "Write the tests", "Deploy"];
     const backCards = [];
     {
-      const G = groups[1];
-      G.add(stepLabel("02", "Plan it"));
-      for (let i = 3; i >= 1; i--) { // cards stacked behind for depth
-        const c = glassPanel(4.5, 2.95, 0.1, 0.22, frosted({ roughness: 0.45 }));
-        c.position.set(-0.32 * i, -0.4 + 0.2 * i, -0.42 * i);
-        c.rotation.set(0.02 * i, 0.07 * i, -0.025 * i);
-        G.add(c); backCards.push({ mesh: c, i, base: c.position.clone() });
-        const edge = uiLayer(4.5, 2.95, 90, (g, w, h) => glassCard(g, 4, 4, w - 8, h - 8, 20, { fill: "rgba(255,255,255,0.03)", stroke: "rgba(255,255,255,0.35)", lw: 1.5 }), { z: 0.1, live: false });
-        edge.mesh.position.z = 0.12; c.add(edge.mesh);
+      stepLabel(1, "02", "Plan it", -3.55, 1.05);
+      const stack = new THREE.Group();
+      for (let k = 2; k >= 1; k--) { // cards behind, up and to the right
+        const c = glassPanel(4.3, 3.75, 0.1, 0.32, frosted({ roughness: 0.45 }));
+        c.position.set(0.13 * k, 0.17 * k, -0.28 * k);
+        c.rotation.z = -0.02 * k;
+        stack.add(c); backCards.push({ mesh: c, k, base: c.position.clone() });
       }
-      const panel = glassPanel(4.5, 2.95); panel.position.y = -0.4; G.add(panel);
-      const ui = uiLayer(4.5, 2.95, 220, (g, w, h, s) => {
-        glassCard(g, 6, 6, w - 12, h - 12, 46);
-        const done = TASKS.filter((_, i) => s >= 1.0 + i * 0.36 + 0.22).length;
-        text(g, "Plan", 46, 74, { size: 34, weight: 700 });
-        text(g, `${done}/5 done`, w - 46, 74, { size: 28, weight: 500, color: done === 5 ? ACCENT : "rgba(255,255,255,0.6)", align: "right" });
+      stack.add(glassPanel(4.3, 3.75, 0.12, 0.32));
+      const ui = uiLayer(4.3, 3.75, 220, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 62);
+        text(g, "PLAN · 5 TASKS", 70, 104, { size: 40, weight: 700, color: "rgba(255,255,255,0.82)", spacing: 5 });
         TASKS.forEach((task, i) => {
-          const a = easeOutExpo(prog(s, 0.2 + i * 0.11, 0.65 + i * 0.11));
+          const a = easeOutExpo(prog(s, 0.25 + i * 0.11, 0.7 + i * 0.11));
           if (a <= 0) return;
-          const y = 112 + i * 88, x = 46 + (1 - a) * 260;
+          const y = 160 + i * 128, x = 70 + (1 - a) * 220;
           g.save(); g.globalAlpha = a;
-          rr(g, x, y, w - 92, 72, 24); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = 1.5; g.stroke();
-          const c0 = 1.0 + i * 0.36, ck = prog(s, c0, c0 + 0.2), sk = prog(s, c0 + 0.08, c0 + 0.34);
-          // check circle fills, tick draws itself
-          const cx = x + 44, cy = y + 36;
-          g.beginPath(); g.arc(cx, cy, 17, 0, Math.PI * 2);
-          if (ck > 0) { g.fillStyle = `rgba(255,138,76,${0.25 + 0.75 * ck})`; g.fill(); }
-          g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
+          const c0 = 1.0 + i * 0.36, ck = prog(s, c0, c0 + 0.18), sk = prog(s, c0 + 0.06, c0 + 0.34);
+          // rounded-square checkbox: fills orange, a dark tick draws itself
+          rr(g, x, y + 12, 68, 68, 16);
+          if (ck > 0) { g.fillStyle = `rgba(255,138,76,${0.35 + 0.65 * ck})`; g.fill(); }
+          g.lineWidth = 4; g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.9)"; g.stroke();
           if (ck > 0) {
-            g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = "round"; g.lineJoin = "round";
-            const p1 = [cx - 8, cy + 1], p2 = [cx - 2, cy + 7], p3 = [cx + 9, cy - 6];
-            g.beginPath(); g.moveTo(...p1);
+            g.strokeStyle = "rgba(30,15,25,0.9)"; g.lineWidth = 7; g.lineCap = "round"; g.lineJoin = "round";
+            const p1 = [x + 20, y + 42], p2 = [x + 32, y + 56], p3 = [x + 50, y + 34];
             const k1 = clamp(ck * 2), k2 = clamp(ck * 2 - 1);
-            g.lineTo(lerp(p1[0], p2[0], k1), lerp(p1[1], p2[1], k1));
+            g.beginPath(); g.moveTo(...p1); g.lineTo(lerp(p1[0], p2[0], k1), lerp(p1[1], p2[1], k1));
             if (k2 > 0) g.lineTo(lerp(p2[0], p3[0], k2), lerp(p2[1], p3[1], k2));
             g.stroke();
           }
-          g.font = `500 30px ${SANS}`;
+          g.font = `600 56px ${SANS}`;
           const tw = g.measureText(task).width;
-          text(g, task, x + 82, y + 46, { size: 30, weight: 500, color: sk > 0 ? `rgba(255,255,255,${1 - 0.45 * sk})` : "#fff" });
-          if (sk > 0) { g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(x + 80, y + 36, tw * sk + 4, 2.5); }
+          text(g, task, x + 104, y + 66, { size: 56, weight: 600, color: sk > 0 ? `rgba(255,255,255,${1 - 0.4 * sk})` : "#fff" });
+          if (sk > 0) { g.fillStyle = "rgba(255,255,255,0.9)"; g.fillRect(x + 100, y + 46, (tw + 8) * sk, 4); }
           g.restore();
         });
-        // progress bar
-        const pk = done / 5;
-        rr(g, 46, h - 40, w - 92, 8, 4); g.fillStyle = "rgba(255,255,255,0.15)"; g.fill();
-        if (pk > 0) { rr(g, 46, h - 40, (w - 92) * pk, 8, 4); g.fillStyle = ACCENT; g.fill(); }
-      }, { z: 0.11 });
-      ui.mesh.position.y = -0.4; G.add(ui.mesh);
+      }, { z: 0.11, step: 1 });
+      stack.add(ui.mesh);
+      mover(1, stack, V(2.0, -0.3, -0.2), V(0.06, -0.34, 0.02), { from: V(1.2, -0.2, -2.6), turn: 0.8 });
+      const dot = glowSprite(new THREE.Color(4, 2.1, 1.1), 0.55); // the little warm light on the card corner
+      dot.position.set(2.2, 1.55, 0.1); stack.add(dot);
+      addBubbles(1, [[-4.6, -1.3, 0.2, 0.22], [-4.4, -0.2, -1.5, 0.15], [4.8, 2.0, -0.3, 0.2], [-1.6, -2.2, 0.6, 0.13], [5.0, -1.9, 0.5, 0.24]]);
+      addBokeh(1, 22);
     }
 
-    // ===== STEP 03 · Build it — code editor, orbiting files, tests (6–9.75 s) =====
+    // ===== STEP 03 · Build it — violet glass editor, orbiting files, tests (6–9.75 s) =====
     const CODE = [
-      `import { useState } from "react";`,
-      `import { streakOf } from "./streak";`,
+      `export function HabitTracker() {`,
+      `  const [habits, setHabits] = useHabits();`,
+      `  const streak = countStreak(habits);`,
       ``,
-      `export function HabitTracker({ habits }) {`,
-      `  const [done, setDone] = useState({});`,
-      `  const streak = streakOf(done);`,
       `  return (`,
-      `    <ul className="habits">`,
-      `      {habits.map((h) => (`,
-      `        <Habit key={h.id} {...h} onCheck={setDone} />`,
-      `      ))}`,
+      `    <Screen title="Today">`,
       `      <Streak days={streak} />`,
-      `    </ul>`,
+      `      <HabitList items={habits} />`,
+      `    </Screen>`,
       `  );`,
       `}`,
     ];
     const CODE_CHARS = CODE.reduce((n, l) => n + l.length + 1, 0);
-    const KEYWORDS = new Set(["import", "from", "export", "function", "const", "return"]);
+    const KEYWORDS = new Set(["export", "function", "const", "return", "import", "from"]);
     function tokens(line) { // tiny JSX highlighter
       const out = [];
       const re = /(\s+)|("[^"]*")|(<\/?|\/?>)|([A-Za-z_][\w]*)|([{}()[\];.,=:]|\.\.\.)|(.)/g;
       let m, prevTag = false;
       while ((m = re.exec(line))) {
         const [s, ws, str, tag, word, punct] = m;
-        let color = "#e6e8ef";
+        let color = "#ffffff";
         if (ws) color = null;
-        else if (str) color = "#c3e88d";
-        else if (tag) color = ACCENT;
+        else if (str) color = "#dff5a0";
+        else if (tag) color = "#9ad0ff";
         else if (word) {
-          if (KEYWORDS.has(word)) color = "#c792ea";
-          else if (prevTag) color = /^[A-Z]/.test(word) ? "#ffcb6b" : ACCENT;
-          else if (/^[A-Z]/.test(word)) color = "#ffcb6b";
-          else if (line[m.index + s.length] === "(") color = "#82aaff";
-          else if (line[m.index + s.length] === "=" && line[m.index + s.length + 1] !== "=") color = "#f78c6c";
-          else color = "#e6e8ef";
-        } else if (punct) color = "rgba(230,232,239,0.6)";
+          const next = line[m.index + s.length];
+          if (KEYWORDS.has(word)) color = "#cdbdff";
+          else if (prevTag) color = "#9ad0ff";
+          else if (next === "(") color = "#8fb8ff";
+          else if (next === "=" && line[m.index + s.length + 1] !== "=") color = "#ffd9b8";
+          else color = "#ffffff";
+        } else if (punct) color = "rgba(255,255,255,0.72)";
         prevTag = !!tag;
         out.push([s, color]);
       }
       return out;
     }
-    const FILES = ["App.jsx", "streak.js", "Habit.jsx", "useHabits.js", "styles.css", "App.test.jsx"];
-    const FILE_COLORS = ["#82aaff", "#ffcb6b", "#82aaff", "#c792ea", "#5fd3f3", "#34d399"];
+    const FILES = ["habits.ts", "App.tsx", "streak.ts", "Screen.tsx", "HabitList.tsx", "app.test.ts"];
     const tiles = [];
-    let badge, badgeGlow;
+    let badge, editorCenter = V(0.8, -0.55, -0.3);
     {
-      const G = groups[2];
-      G.add(stepLabel("03", "Build it"));
-      const darkGlass = frosted({ color: 0x3a3f55, roughness: 0.35, transmission: 0.82, attenuationColor: new THREE.Color(0x202436), attenuationDistance: 0.8 });
-      const panel = glassPanel(5.1, 3.05, 0.14, 0.2, darkGlass); panel.position.y = -0.42; G.add(panel);
-      const ui = uiLayer(5.1, 3.05, 220, (g, w, h, s) => {
-        rr(g, 6, 6, w - 12, h - 12, 40); g.fillStyle = "rgba(10,12,22,0.62)"; g.fill();
-        g.lineWidth = 2.5; g.strokeStyle = "rgba(255,255,255,0.7)"; g.stroke();
-        // window controls
-        ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(50 + i * 34, 52, 11, 0, Math.PI * 2); g.fill(); });
-        // tabs
-        const tabs = ["HabitTracker.jsx", "streak.js", "App.test.jsx"];
-        let tx = 170;
-        tabs.forEach((name, i) => {
-          g.font = `500 24px ${MONO}`; const tw = g.measureText(name).width + 44;
-          rr(g, tx, 26, tw, 52, 14); g.fillStyle = i === 0 ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.03)"; g.fill();
-          text(g, name, tx + 22, 60, { size: 24, font: MONO, color: i === 0 ? "#fff" : "rgba(255,255,255,0.5)" });
-          if (i === 0) { g.fillStyle = ACCENT; g.fillRect(tx + 14, 74, tw - 28, 3); }
-          tx += tw + 10;
-        });
-        g.fillStyle = "rgba(255,255,255,0.14)"; g.fillRect(20, 92, w - 40, 2);
-        // code, typed in
-        let left = Math.floor(CODE_CHARS * prog(s, 0.35, 2.55));
-        const lh = 35, x0 = 108, y0 = 136;
-        g.font = `400 25px ${MONO}`;
+      stepLabel(2, "03", "Build it", -3.7, 1.95);
+      const editor = new THREE.Group();
+      const violetGlass = frosted({ color: 0xb9a2ff, roughness: 0.35, transmission: 0.92, attenuationColor: new THREE.Color(0x5b3fa8), attenuationDistance: 1.2 });
+      editor.add(glassPanel(6.5, 3.75, 0.14, 0.3, violetGlass));
+      const ui = uiLayer(6.5, 3.75, 200, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 58, { fill: "rgba(36,20,78,0.42)", rim: "rgba(255,255,255,0.8)" });
+        ["#ff5f57", "#febc2e", "#28c840"].forEach((c, k) => { g.fillStyle = c; g.beginPath(); g.arc(62 + k * 40, 66, 13, 0, Math.PI * 2); g.fill(); });
+        text(g, "App.tsx", 230, 78, { size: 32, weight: 600, font: SANS });
+        text(g, "habits.ts", 420, 78, { size: 32, weight: 500, font: SANS, color: "rgba(255,255,255,0.5)" });
+        g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(24, 112, w - 48, 2);
+        let left = Math.floor(CODE_CHARS * prog(s, 0.3, 2.5));
+        const lh = 52, x0 = 116, y0 = 176;
         let caret = null;
         CODE.forEach((line, i) => {
           const y = y0 + i * lh;
-          text(g, String(i + 1).padStart(2, " "), 70, y, { size: 22, font: MONO, color: "rgba(255,255,255,0.28)", align: "right" });
+          text(g, String(i + 1), 76, y, { size: 36, font: MONO, color: "rgba(255,255,255,0.45)", align: "right" });
           if (left <= 0) return;
           const vis = line.slice(0, Math.min(line.length, left));
           left -= line.length + 1;
           let x = x0;
-          for (const [tok, color] of tokens(vis)) {
-            g.font = `400 25px ${MONO}`;
-            if (color) { g.fillStyle = color; g.fillText(tok, x, y); }
-            x += g.measureText(tok).width;
-          }
+          g.font = `400 38px ${MONO}`;
+          for (const [tok, color] of tokens(vis)) { if (color) { g.fillStyle = color; g.fillText(tok, x, y); } x += g.measureText(tok).width; }
           caret = [x, y];
         });
-        if (caret && s < 2.9 && blink(s)) { g.fillStyle = ACCENT; g.fillRect(caret[0] + 2, caret[1] - 24, 3, 30); }
-      }, { z: 0.12 });
-      ui.mesh.position.y = -0.42; G.add(ui.mesh);
+        if (caret && s < 2.9 && blink(s)) { g.fillStyle = ACCENT; g.fillRect(caret[0] + 3, caret[1] - 34, 4, 42); }
+      }, { z: 0.12, step: 2 });
+      editor.add(ui.mesh);
+      mover(2, editor, editorCenter, V(0.05, -0.16, 0.01), { from: V(0.6, -0.5, -2.8), turn: 0.6 });
 
-      // six file tiles orbiting the editor
+      // six pill-shaped file tiles orbiting the editor
       FILES.forEach((name, i) => {
         const tile = new THREE.Group();
-        const body = glassPanel(1.3, 0.44, 0.06, 0.14, frosted({ roughness: 0.3 }));
-        tile.add(body);
-        const lab = uiLayer(1.3, 0.44, 200, (g, w, h) => {
-          glassCard(g, 3, 3, w - 6, h - 6, 26, { lw: 2 });
-          g.fillStyle = FILE_COLORS[i]; rr(g, 22, 26, 30, 36, 6); g.fill();
-          text(g, name, 66, 56, { size: 26, weight: 500, font: MONO });
-        }, { z: 0.085, live: false });
+        tile.add(glassPanel(1.85, 0.52, 0.08, 0.26, frosted({ roughness: 0.28 })));
+        const lab = uiLayer(1.85, 0.52, 220, (g, w, h) => {
+          glassFace(g, 3, 3, w - 6, h - 6, (h - 6) / 2, { lw: 2.5 });
+          g.fillStyle = ACCENT; g.beginPath(); g.arc(46, h / 2, 13, 0, Math.PI * 2); g.fill();
+          text(g, name, 76, h / 2 + 14, { size: 40, weight: 500, font: MONO });
+        }, { z: 0.1, live: false, step: 2 });
         tile.add(lab.mesh);
-        G.add(tile);
+        groups[2].add(tile);
         tiles.push({ tile, i });
       });
 
-      // green "tests passed" badge
-      badge = uiLayer(2.3, 0.5, 220, (g, w, h) => {
+      // green "tests passed" badge, top right of the editor (the tile ring passes low in front, so it stays clear)
+      badge = uiLayer(2.45, 0.56, 220, (g, w, h) => {
         rr(g, 4, 4, w - 8, h - 8, (h - 8) / 2); g.fillStyle = "#22b45a"; g.fill();
-        g.strokeStyle = "rgba(255,255,255,0.85)"; g.lineWidth = 3; g.stroke();
-        text(g, "✓ 12 tests passed", w / 2, h / 2 + 11, { size: 34, weight: 700, align: "center" });
-      }, { live: false });
-      badge.mesh.position.set(1.5, 0.98, 0.55); // top-right corner: the tile ring passes low in front, so it never covers this
-      G.add(badge.mesh);
-      badgeGlow = glowSprite(new THREE.Color(0.2, 1, 0.45).multiplyScalar(1.6), 1.3);
-      badgeGlow.position.set(1.5, 0.98, 0.3);
+        g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 3; g.stroke();
+        text(g, "✓ 12 tests passed", w / 2, h / 2 + 13, { size: 40, weight: 700, align: "center" });
+      }, { live: false, step: 2 });
+      badge.mesh.position.set(3.35, 1.55, 0.55);
+      groups[2].add(badge.mesh);
+      const badgeGlow = glowSprite(new THREE.Color(0.2, 1, 0.45).multiplyScalar(1.6), 1.3);
+      badgeGlow.position.set(3.35, 1.55, 0.3);
       badgeGlow.renderOrder = 9; // drawn before the badge, so the glow sits behind its text
-      G.add(badgeGlow);
-      glows.push({ sprite: badgeGlow, at: (t) => { const s = t - SPANS[2][0]; return prog(s, 2.95, 3.1) * (1 - 0.6 * prog(s, 3.1, 3.6)); } });
+      groups[2].add(badgeGlow);
+      glows.push({ sprite: badgeGlow, at: (t) => { const s = t - STARTS[2]; return prog(s, 2.95, 3.1) * (1 - 0.6 * prog(s, 3.1, 3.6)); } });
+      addBubbles(2, [[0.6, 1.95, -0.7, 0.3], [1.9, 1.7, -0.3, 0.2], [4.9, -0.2, 0.3, 0.22], [-4.9, -1.7, 0.5, 0.17], [-3.4, 0.2, -1.6, 0.12]]);
+      addBokeh(2, 33);
     }
 
-    // ===== STEP 04 · Ship it — phone, app screen, confetti (10–12.5 s) =====
+    // ===== STEP 04 · Ship it — glass phone, app screen, confetti (10–12.5 s) =====
     let phone, confetti, confettiData;
-    const HABITS = ["Drink water", "Read 20 min", "Workout", "Meditate"];
+    const HABITS = ["Drink water", "Read 20 min", "Walk 8k steps", "Meditate"];
     {
-      const G = groups[3];
-      G.add(stepLabel("04", "Ship it"));
+      stepLabel(3, "04", "Ship it", -3.55, 0.85);
       phone = new THREE.Group();
-      phone.position.y = -0.62;
-      const body = glassPanel(1.82, 3.5, 0.16, 0.3, frosted({ roughness: 0.32, thickness: 0.5 }));
-      phone.add(body);
-      const screen = uiLayer(1.66, 3.34, 330, (g, w, h, s) => {
-        rr(g, 0, 0, w, h, 74);
-        const bg = g.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, "rgba(28,22,48,0.92)"); bg.addColorStop(1, "rgba(18,16,30,0.94)");
-        g.fillStyle = bg; g.fill();
-        g.lineWidth = 3; g.strokeStyle = "rgba(255,255,255,0.7)"; g.stroke();
-        rr(g, w / 2 - 70, 22, 140, 34, 17); g.fillStyle = "#000"; g.fill(); // camera island
-        text(g, "9:41", 60, 50, { size: 24, weight: 600 });
-        text(g, "Today", 46, 128, { size: 26, weight: 500, color: "rgba(255,255,255,0.55)" });
-        text(g, "Habits", 46, 182, { size: 50, weight: 700 });
+      phone.add(glassPanel(2.32, 4.5, 0.2, 0.44, frosted({ color: 0xc9b6ff, roughness: 0.3, thickness: 0.5, attenuationColor: new THREE.Color(0x6b4cc0), attenuationDistance: 1.5 })));
+      const screen = uiLayer(2.14, 4.32, 260, (g, w, h, s) => {
+        glassFace(g, 2, 2, w - 4, h - 4, 100, { fill: "rgba(52,32,104,0.72)", rim: "rgba(255,255,255,0.7)" });
+        rr(g, w / 2 - 110, 30, 220, 56, 28); g.fillStyle = "rgba(20,12,40,0.95)"; g.fill(); // island
+        text(g, "TUESDAY", 56, 186, { size: 30, weight: 700, color: "rgba(255,255,255,0.6)", spacing: 4 });
+        text(g, "Today", 54, 262, { size: 76, weight: 700 });
         // streak card
-        rr(g, 34, 214, w - 68, 210, 34); g.fillStyle = "rgba(255,138,76,0.18)"; g.fill(); g.strokeStyle = ACCENT; g.lineWidth = 2.5; g.stroke();
-        const n = Math.round(12 * smooth(prog(s, 0.55, 1.45)));
-        g.save(); g.translate(96, 330); // flame
-        g.fillStyle = ACCENT; g.beginPath(); g.moveTo(0, -58); g.bezierCurveTo(40, -20, 40, 30, 0, 44); g.bezierCurveTo(-40, 30, -40, -10, -6, -24); g.bezierCurveTo(-4, -8, 6, -6, 0, -58); g.fill();
-        g.fillStyle = "#ffd0a8"; g.beginPath(); g.moveTo(0, -6); g.bezierCurveTo(18, 10, 16, 30, 0, 38); g.bezierCurveTo(-16, 30, -16, 12, 0, -6); g.fill();
-        g.restore();
-        text(g, String(n), 160, 362, { size: 120, weight: 800 });
-        g.font = `800 120px ${SANS}`; const nw = g.measureText(String(n)).width;
-        text(g, "day streak", 170 + nw, 356, { size: 30, weight: 600, color: "#ffd0a8" });
-        // habit list
+        rr(g, 40, 300, w - 80, 168, 32); g.fillStyle = "rgba(196,104,72,0.9)"; g.fill();
+        const n = Math.round(12 * smooth(prog(s, 0.5, 1.4)));
+        text(g, String(n), 76, 412, { size: 86, weight: 800 });
+        g.font = `800 86px ${SANS}`; const nw = g.measureText(String(n)).width;
+        text(g, "day streak", 96 + nw, 404, { size: 40, weight: 600 });
+        // habits
         HABITS.forEach((hb, i) => {
-          const y = 456 + i * 82, ck = prog(s, 0.95 + i * 0.22, 1.12 + i * 0.22);
-          rr(g, 34, y, w - 68, 68, 22); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.3)"; g.lineWidth = 1.5; g.stroke();
-          text(g, hb, 82 + 30, y + 44, { size: 28, weight: 500, color: ck >= 1 ? "rgba(255,255,255,0.65)" : "#fff" });
-          g.beginPath(); g.arc(72, y + 34, 16, 0, Math.PI * 2);
-          if (ck > 0) { g.fillStyle = `rgba(255,138,76,${ck})`; g.fill(); }
-          g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.8)"; g.lineWidth = 2.5; g.stroke();
-          if (ck > 0.4) { g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = "round"; g.beginPath(); g.moveTo(64, y + 35); g.lineTo(70, y + 41); g.lineTo(81, y + 28); g.stroke(); }
+          const y = 512 + i * 116, ck = prog(s, 0.9 + i * 0.2, 1.06 + i * 0.2);
+          rr(g, 40, y, w - 80, 96, 26); g.fillStyle = "rgba(255,255,255,0.06)"; g.fill();
+          g.beginPath(); g.arc(98, y + 48, 26, 0, Math.PI * 2);
+          g.fillStyle = ck > 0 ? `rgba(255,138,76,${0.35 + 0.65 * ck})` : "rgba(255,255,255,0.06)"; g.fill();
+          g.lineWidth = 3; g.strokeStyle = ck > 0 ? ACCENT : "rgba(255,255,255,0.7)"; g.stroke();
+          text(g, hb, 146, y + 62, { size: 42, weight: 600 });
         });
-        // weekly bar chart
-        const cy = 800, chH = 250;
-        rr(g, 34, cy, w - 68, chH + 70, 30); g.fillStyle = "rgba(255,255,255,0.06)"; g.fill(); g.strokeStyle = "rgba(255,255,255,0.3)"; g.lineWidth = 1.5; g.stroke();
-        text(g, "This week", 60, cy + 46, { size: 26, weight: 600 });
-        const vals = [0.45, 0.7, 0.55, 0.85, 0.62, 0.95, 0.8], days = "MTWTFSS";
-        const bw = 44, gap = (w - 68 - 60 - bw * 7) / 6;
+        // weekly bars
+        const vals = [0.35, 0.42, 0.55, 0.9, 0.6, 1.0, 0.75], base = h - 70, maxH = 210, bw = 46;
+        const gap = (w - 120 - bw * 7) / 6;
         vals.forEach((v, i) => {
-          const gk = easeOutExpo(prog(s, 1.2 + i * 0.07, 1.75 + i * 0.07));
-          const bh = (chH - 90) * v * gk, x = 64 + i * (bw + gap), base = cy + chH + 10;
-          if (bh > 1) {
-            rr(g, x, base - bh, bw, bh, 10);
-            const bg2 = g.createLinearGradient(0, base - bh, 0, base); bg2.addColorStop(0, i === 5 ? "#ffb184" : "rgba(255,255,255,0.85)"); bg2.addColorStop(1, i === 5 ? ACCENT : "rgba(255,255,255,0.35)");
-            g.fillStyle = bg2; g.fill();
-          }
-          text(g, days[i], x + bw / 2, base + 40, { size: 22, weight: 500, color: "rgba(255,255,255,0.6)", align: "center" });
+          const gk = easeOutExpo(prog(s, 1.2 + i * 0.07, 1.8 + i * 0.07));
+          const bh = Math.max(4, maxH * v * gk), x = 60 + i * (bw + gap);
+          rr(g, x, base - bh, bw, bh, 12);
+          g.fillStyle = i === 5 ? ACCENT : "rgba(255,255,255,0.42)"; g.fill();
         });
-      }, { z: 0.135 });
+      }, { z: 0.16, step: 3 });
       phone.add(screen.mesh);
-      G.add(phone);
+      mover(3, phone, V(2.3, -0.1, 0), V(0.04, -0.3, 0.02), { from: V(1.6, -1.2, -2.6), turn: 2.4 });
 
-      // instanced confetti burst with gravity
-      const N = 360, rnd = seeded(2024);
-      confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.07, 0.12), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false }), N);
+      // instanced confetti: bursts from behind the phone across the whole frame, then falls
+      const N = 520, rnd = seeded(2024);
+      confetti = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.06, 0.11), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false }), N);
       confetti.frustumCulled = false;
-      const palette = ["#ff8a4c", "#ff5fa2", "#a77bff", "#4fa3ff", "#ffd166", "#ffffff", "#34d399"];
+      const palette = ["#ff8a4c", "#ff5fa2", "#a77bff", "#4fa3ff", "#ffd166", "#ffffff", "#7ee0ff"];
       confettiData = [];
       for (let i = 0; i < N; i++) {
-        // burst outward in the screen plane from just behind the phone, so the app stays readable
-        const a = rnd() * Math.PI * 2, sp = 2.6 + rnd() * 3.0;
-        const dir = V(Math.cos(a), Math.sin(a) * 0.8 + 0.35, -(0.05 + rnd() * 0.3)).normalize();
-        confettiData.push({ v: dir.multiplyScalar(sp), spin: V(rnd() * 12 - 6, rnd() * 12 - 6, rnd() * 12 - 6), drag: 1.2 + rnd() * 0.8 });
-        confetti.setColorAt(i, new THREE.Color(palette[i % palette.length]).multiplyScalar(1.15));
+        const a = rnd() * Math.PI * 2, sp = 2.5 + rnd() * 7.5;
+        const dir = V(Math.cos(a), Math.sin(a) * 0.75 + 0.45, -0.4 + rnd() * 1.0).normalize();
+        confettiData.push({ v: dir.multiplyScalar(sp), spin: V(rnd() * 14 - 7, rnd() * 14 - 7, rnd() * 14 - 7), drag: 0.8 + rnd() * 0.9 });
+        confetti.setColorAt(i, new THREE.Color(palette[i % palette.length]).multiplyScalar(1.1));
       }
-      G.add(confetti);
+      groups[3].add(confetti);
+      addBubbles(3, [[4.2, -2.1, 0.4, 0.3], [-3.9, -1.6, 0.2, 0.2], [0.2, 1.95, -1.0, 0.14], [4.8, 1.5, -0.6, 0.22], [-1.2, -2.3, 0.7, 0.12]]);
+      addBokeh(3, 44);
     }
-    const CONFETTI_AT = 1.6; // seconds into STEP 04
-    const confettiOrigin = V(0, -0.35, -0.3);
+    const CONFETTI_AT = 1.5; // seconds into STEP 04
+    const confettiOrigin = V(2.3, -0.1, -0.9);
 
     // ---------- a glowing tube that connects every scene, drawn as the story runs ----------
     const tubeCurve = new THREE.CatmullRomCurve3([
-      V(-6, -2.6, 3), V(-1.5, -2.35, 0.9), V(3.5, -2.0, -1.8), V(9.5, -1.35, -5.0), V(14.5, -2.4, -4.5),
-      V(19.5, -2.55, -1.6), V(24.5, -1.9, -5.8), V(29, -1.75, -9.4), V(34, -1.2, -13.5),
+      V(-7, -2.6, 3), V(-2, -2.45, 1.0), V(3.5, -2.0, -1.2), V(8, -1.3, -4.3), V(12.5, -1.5, -4.4),
+      V(17, -2.3, -2.6), V(21.5, -2.8, -0.7), V(26.5, -2.75, -1.0), V(31, -1.7, -7.4), V(35.5, -1.7, -9.0), V(40, -0.9, -14),
     ], false, "catmullrom", 0.5);
     const tubeMat = new THREE.ShaderMaterial({
       uniforms: { uProgress: { value: 0 }, uAll: { value: 0 } },
@@ -513,42 +543,38 @@
           float u = vUv.x;
           if (u > uProgress) discard;
           float head = exp(-(uProgress - u) * 30.0);
-          vec3 body = vec3(0.85, 0.75, 1.0) * (0.55 + 0.35 * uAll);
-          vec3 hot = vec3(1.0, 0.62, 0.36) * 9.0;      // HDR so only the head blooms
+          vec3 body = vec3(1.0, 0.72, 0.52) * (0.65 + 0.35 * uAll);
+          vec3 hot = vec3(1.0, 0.66, 0.40) * 9.0;      // HDR so only the head blooms
           gl_FragColor = vec4(body + hot * head, 1.0);
         }`,
     });
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 600, 0.035, 10, false), tubeMat);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 700, 0.04, 10, false), tubeMat);
     scene.add(tube);
-    const tubeHead = glowSprite(new THREE.Color(1, 0.6, 0.35).multiplyScalar(3), 0.45);
+    const tubeHead = glowSprite(new THREE.Color(1, 0.62, 0.38).multiplyScalar(3.5), 0.6);
     scene.add(tubeHead);
 
-    // ---------- camera path ----------
+    // ---------- camera path: slow drift inside a scene, exponential whips between scenes ----------
     function sceneCam(i, t) {
       const [a, b] = SPANS[i], u = clamp((t - a) / (b - a));
-      const p = SCENES[i];
-      return { pos: V(p.x - 0.35 + 0.7 * u, p.y + 0.28 - 0.16 * u, p.z + 8.0 - 0.45 * u), look: V(p.x, p.y + 0.1, p.z) };
+      const p = SCENES[i], dx = -0.3 + 0.6 * u;
+      return { pos: V(p.x + dx, p.y + 0.18 - 0.12 * u, p.z + 8.3 - 0.55 * u), look: V(p.x + dx * 0.5 + 0.2, p.y + 0.02, p.z) };
     }
-    const MID = V(14.5, 0.2, -4.8);
-    function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 6.2 + w * 0.6, MID.z + 27 + w * 2.5), look: V(MID.x, MID.y - 0.4, MID.z) }; }
+    const MID = V(17.5, 0.2, -5);
+    function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 7 + w * 0.6, MID.z + 37 + w * 3), look: V(MID.x, MID.y - 0.5, MID.z) }; }
     const BOUNDS = [3, 6, 9.75], HALF = 0.32;
     function blendCam(A, B, k) {
       const pos = A.pos.clone().lerp(B.pos, k), look = A.look.clone().lerp(B.look, k);
       const arc = Math.sin(Math.PI * k);
-      pos.y += arc * 0.9; pos.z += arc * 2.2; // pull back a little mid-flight
+      pos.y += arc * 0.9; pos.z += arc * 2.4; // pull back a little mid-flight
       return { pos, look };
     }
     function camAt(t) {
-      if (t >= 12.3) {
-        const k = expoInOut(prog(t, 12.3, 13.35));
-        return blendCam(sceneCam(3, 12.3), wideCam(prog(t, 13.35, 15)), k);
-      }
+      if (t >= 12.3) return blendCam(sceneCam(3, 12.3), wideCam(prog(t, 13.35, 15)), expoInOut(prog(t, 12.3, 13.35)));
       for (let i = 0; i < 3; i++) {
         const b = BOUNDS[i];
         if (t > b - HALF && t < b + HALF) return blendCam(sceneCam(i, b - HALF), sceneCam(i + 1, b + HALF), expoInOut((t - (b - HALF)) / (2 * HALF)));
       }
-      const i = t < 3 ? 0 : t < 6 ? 1 : t < 9.75 ? 2 : 3;
-      return sceneCam(i, t);
+      return sceneCam(t < 3 ? 0 : t < 6 ? 1 : t < 9.75 ? 2 : 3, t);
     }
 
     // ---------- glass ornaments, kept clear of the camera path and sight lines ----------
@@ -559,31 +585,31 @@
       for (let t = 0; t <= DURATION; t += 0.04) camSamples.push(camAt(t).pos);
       const sight = SCENES.map((p, i) => [sceneCam(i, (SPANS[i][0] + SPANS[i][1]) / 2).pos, p]);
       sight.push([wideCam(0.5).pos, MID]);
-      const segDist = (p, a, b) => { const ab = b.clone().sub(a), t = clamp(p.clone().sub(a).dot(ab) / ab.lengthSq()); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
+      // keep the step titles clear too
+      labels.forEach((l) => sight.push([sceneCam(l.i, (SPANS[l.i][0] + SPANS[l.i][1]) / 2).pos, groups[l.i].position.clone().add(l.base)]));
+      // distance to a sight line that runs from the camera through the target and on behind it (things far behind still overlap on screen)
+      const segDist = (p, a, b) => { const ab = b.clone().sub(a).multiplyScalar(4), t = clamp(p.clone().sub(a).dot(ab) / ab.lengthSq()); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
       const ok = (p, r) => {
         if (camSamples.some((c) => c.distanceTo(p) < 2.6 + r)) return false;
-        if (sight.some(([a, b], i) => segDist(p, a, b) < (i === 4 ? 2.2 : 3.0) + r)) return false;
-        if (SCENES.some((s) => Math.abs(p.x - s.x) < 3.4 + r && Math.abs(p.y - s.y) < 2.9 + r && Math.abs(p.z - s.z) < 2.4 + r)) return false;
+        if (sight.some(([a, b], i) => segDist(p, a, b) < (i === 4 ? 2.4 : 3.2) + r)) return false; // i = 4 is the wide shot
+        if (SCENES.some((s) => Math.abs(p.x - s.x) < 6 + r && Math.abs(p.y - s.y) < 3.2 + r && Math.abs(p.z - s.z) < 3 + r)) return false;
         return true;
       };
-      const place = (r) => { for (let k = 0; k < 400; k++) { const p = V(-8 + rnd() * 46, -5 + rnd() * 10, -20 + rnd() * 24); if (ok(p, r)) return p; } return null; };
-      const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.04, thickness: 1.4, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 620], envMapIntensity: 1.4, specularIntensity: 1 });
-      const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.3 });
-      const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.4 });
-      const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
-      add(new THREE.SphereGeometry(0.75, 48, 32), sphereMat, 0.75, 7);
-      add(new THREE.TorusGeometry(0.7, 0.13, 24, 72), ringMat, 0.85, 5);
+      const place = (r) => { for (let k = 0; k < 500; k++) { const p = V(-10 + rnd() * 56, -5 + rnd() * 10, -22 + rnd() * 26); if (ok(p, r)) return p; } return null; };
+      const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.04, thickness: 1.4, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 620], envMapIntensity: 1.6, specularIntensity: 1 });
+      const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.5 });
+      const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.6 });
+      const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
+      add(new THREE.SphereGeometry(0.75, 48, 32), sphereMat, 0.75, 8);
+      add(new THREE.TorusGeometry(0.7, 0.13, 24, 72), ringMat, 0.85, 6);
       add(new THREE.IcosahedronGeometry(0.6, 0), icoMat, 0.6, 6);
-      // small glowing spheres
-      const N = 46, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const N = 50, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
       const cols = [[3.5, 1.6, 0.8], [2.4, 1.4, 4], [1.2, 2, 4], [3.5, 1.2, 2.2], [3, 3, 3]];
       const m4 = new THREE.Matrix4();
       for (let i = 0; i < N; i++) {
-        const p = place(0.1) || V(0, -10, -30);
-        const s = 0.6 + rnd() * 1.2;
+        const p = place(0.1) || V(0, -10, -30), s = 0.6 + rnd() * 1.2;
         m4.compose(p, new THREE.Quaternion(), V(s, s, s));
-        dots.setMatrixAt(i, m4);
-        dots.setColorAt(i, new THREE.Color(...cols[i % cols.length]));
+        dots.setMatrixAt(i, m4); dots.setColorAt(i, new THREE.Color(...cols[i % cols.length]));
       }
       scene.add(dots);
     }
@@ -640,7 +666,7 @@
           c = toSRGB(neutral(c));
           vec4 h = texture2D(tHud, vUv);
           c = mix(c, h.rgb / max(h.a, 1e-4), h.a);                         // camera-fixed overlay
-          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.55);   // vignette
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.38);   // vignette
           c += (hash(vUv * uRes + uSeed) - 0.5) * 0.045;                   // film grain
           gl_FragColor = vec4(c, 1.0);
         }`,
@@ -684,61 +710,68 @@
       hg.restore();
       hudTex.needsUpdate = true;
     }
-
     // ---------- one frame, from t alone ----------
     const look = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     function renderAt(tIn) {
       const t = clamp(tIn, 0, DURATION);
-      // camera
       const c = camAt(t);
       camera.position.copy(c.pos); look.copy(c.look); camera.lookAt(look);
       dome.position.copy(camera.position);
+      const local = STARTS.map((s0) => t - s0); // each scene runs on its own clock
 
-      // UI canvases: each scene runs on its own local time
-      const local = [t - SPANS[0][0], t - SPANS[1][0], t - SPANS[2][0], t - 10];
-      uiLayers.forEach((L, idx) => {
+      // UI canvases
+      uiLayers.forEach((L) => {
         if (!L.live && L.drawn) return;
-        let s = 0;
-        for (let i = 0; i < 4; i++) if (groups[i].children.includes(L.mesh) || (i === 3 && phone.children.includes(L.mesh))) s = local[i];
         L.g.clearRect(0, 0, L.w, L.h);
-        L.draw(L.g, L.w, L.h, s);
+        L.draw(L.g, L.w, L.h, L.step >= 0 ? local[L.step] : 0);
         L.tex.needsUpdate = true;
         L.drawn = true;
       });
 
-      // STEP 02: cards breathe apart
-      backCards.forEach(({ mesh, i, base }) => { const k = easeOutExpo(prog(local[1], 0, 0.8)); mesh.position.set(base.x * k, base.y + 0.05 * Math.sin(t * 1.3 + i), base.z * (0.4 + 0.6 * k)); });
+      // objects: enter from depth with a turn, then float and sway
+      movers.forEach((m) => {
+        const s = local[m.i] - m.delay;
+        const k = easeOutExpo(prog(s, -0.3, 0.8)), out = 1 - k;
+        const bob = Math.sin(t * 1.15 + m.ph) * 0.06, sway = Math.sin(t * 0.7 + m.ph) * 0.05, nod = Math.sin(t * 0.9 + m.ph) * 0.025;
+        m.obj.position.set(m.pos.x + m.from.x * out, m.pos.y + m.from.y * out + bob, m.pos.z + m.from.z * out);
+        m.obj.rotation.set(m.rot.x + nod + out * 0.25, m.rot.y + sway + out * m.turn, m.rot.z + out * -0.08);
+        m.obj.scale.setScalar(Math.max(0.001, m.delay > 0 ? easeOutBack(prog(s, 0, 0.45)) : 1));
+      });
+      // labels slide in from the left and fade up
+      labels.forEach((l) => {
+        const k = easeOutExpo(prog(local[l.i], -0.15, 0.6));
+        l.mesh.position.set(l.base.x - (1 - k) * 0.8, l.base.y + Math.sin(t * 0.8 + l.i) * 0.03, l.base.z);
+        l.mesh.material.opacity = k;
+      });
+      // STEP 02: the back cards fan out
+      backCards.forEach(({ mesh, k, base }) => { const f = easeOutExpo(prog(local[1], 0.1, 0.9)); mesh.position.set(base.x * f, base.y * f + 0.03 * Math.sin(t * 1.3 + k), base.z * (0.3 + 0.7 * f)); });
 
       // STEP 03: tiles orbit in a tilted ring around the editor
       const s3 = local[2];
       tiles.forEach(({ tile, i }) => {
-        const appear = easeOutBack(prog(s3, 0.3 + i * 0.1, 0.8 + i * 0.1));
+        const appear = easeOutBack(prog(s3, 0.35 + i * 0.1, 0.85 + i * 0.1));
         const th = t * 0.55 + (i / FILES.length) * Math.PI * 2;
-        const p = V(Math.cos(th) * 3.55, 0, Math.sin(th) * 3.0).applyAxisAngle(V(1, 0, 0), 0.32);
-        tile.position.set(p.x, p.y - 0.42, p.z);
+        const p = V(Math.cos(th) * 4.5, 0, Math.sin(th) * 2.5).applyAxisAngle(V(1, 0, 0), 0.32);
+        tile.position.set(editorCenter.x + p.x, editorCenter.y + p.y, editorCenter.z + p.z);
         tile.scale.setScalar(Math.max(0.001, appear));
         tile.lookAt(camera.position);
+        tile.rotateZ(Math.sin(t * 0.8 + i) * 0.12);
       });
-      const bk = easeOutBack(prog(s3, 2.95, 3.35));
-      badge.mesh.scale.setScalar(Math.max(0.001, bk));
+      badge.mesh.scale.setScalar(Math.max(0.001, easeOutBack(prog(s3, 2.95, 3.35))));
 
-      // STEP 04: phone turns in, then sways; confetti bursts and falls
-      const s4 = local[3];
-      const pin = easeOutExpo(prog(s4, -0.3, 0.7));
-      phone.rotation.set(0.05 * Math.sin(s4 * 0.9), (1 - pin) * 2.6 + Math.sin(s4 * 1.1) * 0.07, (1 - pin) * -0.25);
-      phone.position.set(0, -0.62 - (1 - pin) * 0.8, (1 - pin) * -1.2);
-      const tau = s4 - CONFETTI_AT, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      // STEP 04: confetti bursts and falls under gravity
+      const tau = local[3] - CONFETTI_AT;
       confettiData.forEach((d, i) => {
         if (tau <= 0) { m4.makeScale(0, 0, 0); confetti.setMatrixAt(i, m4); return; }
         const k = (1 - Math.exp(-d.drag * tau)) / d.drag; // drag-damped travel
-        const p = confettiOrigin.clone().addScaledVector(d.v, k); p.y -= 0.5 * 4.2 * tau * tau;
+        const p = confettiOrigin.clone().addScaledVector(d.v, k); p.y -= 0.5 * 3.0 * tau * tau;
         e.set(d.spin.x * tau, d.spin.y * tau, d.spin.z * tau); q.setFromEuler(e);
-        const sc = 1 - prog(tau, 2.2, 2.9);
+        const sc = 1 - prog(tau, 2.4, 3.0);
         m4.compose(p, q, V(sc, sc, sc)); confetti.setMatrixAt(i, m4);
       });
       confetti.instanceMatrix.needsUpdate = true;
 
-      // HDR glows
       glows.forEach((gl) => { gl.sprite.material.opacity = gl.at(t); gl.sprite.visible = gl.sprite.material.opacity > 0.001; });
 
       // connecting tube: grows with the story, head glows
@@ -748,8 +781,9 @@
       tubeHead.position.copy(tubeCurve.getPointAt(Math.max(0.0001, p)));
       tubeHead.material.opacity = 1 - prog(t, 12.6, 13.4);
 
-      // ornaments drift slowly
-      ornaments.forEach((o) => { o.m.position.set(o.base.x, o.base.y + Math.sin(t * 0.6 + o.ph) * 0.18, o.base.z); o.m.rotation.x += 0; o.m.rotation.set(o.rs.x * t + o.ph, o.rs.y * t, o.rs.z * t); });
+      // glass drifts
+      bubbles.forEach((b) => b.b.position.set(b.base.x + Math.sin(t * 0.5 + b.ph) * 0.08, b.base.y + Math.sin(t * 0.9 + b.ph) * 0.12, b.base.z));
+      ornaments.forEach((o) => { o.m.position.set(o.base.x, o.base.y + Math.sin(t * 0.6 + o.ph) * 0.18, o.base.z); o.m.rotation.set(o.rs.x * t + o.ph, o.rs.y * t, o.rs.z * t); });
 
       drawHud(t);
 
@@ -776,9 +810,7 @@
     window.ready = (async () => {
       try {
         await Promise.race([
-          Promise.all([
-            document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`),
-          ]),
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`)]),
           new Promise((r) => setTimeout(r, 3000)),
         ]);
       } catch (e) { /* system fonts are fine */ }
@@ -789,23 +821,70 @@
       renderAt(0);
     })();
 
+    // ---------- playback and the time bar ----------
     const fixed = params.has("t") ? Number(params.get("t")) : null;
-    let playing = fixed === null, clockT = fixed ?? 0, last = null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob");
+    const timeEl = document.getElementById("time"), playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
+    if (params.get("ui") === "0") bar.style.display = "none"; // hidden, but still wired up
+    const SEGMENTS = [["01 Describe", 0, 3], ["02 Plan", 3, 6], ["03 Build", 6, 9.75], ["04 Ship", 9.75, 12.5], ["Reveal", 12.5, 15]];
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`;
+      track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => {
+        segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`;
+        segEls[i].classList.toggle("on", t >= a && t < b);
+      });
+      // knob sits on the matching point of the segmented track (segments are separated by 3px gaps)
+      const r = track.getBoundingClientRect(), gaps = 3 * (SEGMENTS.length - 1);
+      const idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - gaps) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) {
+      playing = v;
+      playBtn.setAttribute("aria-label", v ? "Pause" : "Play");
+      playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      wake();
+    }
+    function seek(t) { clockT = clamp(t, 0, DURATION); renderAt(clockT); updateBar(clockT); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
+    track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub);
+    track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / FPS)); }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / FPS)); }
+    });
+    playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.01) clockT = 0; setPlaying(!playing); });
+    canvas.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (ev) => {
+      if (ev.target === track) return;
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); }
+      if (ev.code === "ArrowRight") { setPlaying(false); seek(clockT + 1 / FPS); }
+      if (ev.code === "ArrowLeft") { setPlaying(false); seek(clockT - 1 / FPS); }
+    });
+    // the bar hides while playing untouched, so it stays out of screen recordings
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing) bar.classList.add("hide"); }, 2500); }
+    addEventListener("pointermove", wake);
+    addEventListener("pointerdown", wake);
+
     window.ready.then(() => {
-      if (fixed !== null) { renderAt(fixed); return; }
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); return; }
+      wake();
       const tick = (now) => {
-        if (last !== null && playing) clockT = (clockT + (now - last) / 1000) % DURATION;
+        if (last !== null && playing) { clockT = (clockT + (now - last) / 1000) % DURATION; }
         last = now;
-        renderAt(clockT);
+        if (playing) { renderAt(clockT); updateBar(clockT); }
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-    });
-    canvas.addEventListener("click", () => (playing = !playing));
-    addEventListener("keydown", (e) => {
-      if (e.code === "Space") { e.preventDefault(); playing = !playing; }
-      if (e.code === "ArrowRight") { playing = false; clockT = Math.min(DURATION, clockT + 1 / FPS); renderAt(clockT); }
-      if (e.code === "ArrowLeft") { playing = false; clockT = Math.max(0, clockT - 1 / FPS); renderAt(clockT); }
     });
   </script>
 </body>
