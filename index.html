@@ -45,6 +45,7 @@
       gap: 20px;
     }
     .card {
+      position: relative;
       display: block;
       color: inherit;
       text-decoration: none;
@@ -56,7 +57,9 @@
       -webkit-backdrop-filter: blur(14px);
       transition: transform .25s, border-color .25s, box-shadow .25s;
     }
-    .card:hover, .card:focus-visible {
+    .card .open { display: block; color: inherit; text-decoration: none; border-radius: inherit; }
+    .card .open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .card:hover, .card:focus-within {
       transform: translateY(-4px);
       border-color: rgba(47, 211, 255, 0.6);
       box-shadow: 0 18px 50px rgba(47, 211, 255, 0.18);
@@ -190,7 +193,55 @@
     .t-namsan .tw { position: absolute; left: 50%; bottom: 40%; width: 6px; height: 46%; transform: translateX(-50%); background: linear-gradient(#d8342c 0 6%, #fff 6% 12%, #d8342c 12% 18%, #fff 18% 30%, #f2f0ec 30%); border-radius: 3px; }
     .t-namsan .tw::after { content: ""; position: absolute; left: 50%; top: 40%; width: 26px; height: 18px; transform: translateX(-50%); border-radius: 6px; background: repeating-linear-gradient(#ffffff 0 4px, #ffd08a 4px 7px); box-shadow: 0 0 14px rgba(255, 210, 140, 0.8); }
 
+    /* prompt button on each card */
+    .prompt-btn {
+      position: absolute; top: 12px; right: 12px; z-index: 2;
+      display: inline-flex; align-items: center; gap: 6px; min-height: 36px;
+      padding: 7px 12px; border-radius: 12px; cursor: pointer;
+      font: 600 13px/1 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; color: #fff;
+      background: rgba(10, 12, 30, 0.45); border: 1px solid rgba(255, 255, 255, 0.35);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      transition: background .2s, border-color .2s;
+    }
+    .prompt-btn:hover { background: rgba(124, 92, 255, 0.55); border-color: rgba(255, 255, 255, 0.6); }
+    .prompt-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .prompt-btn svg { width: 15px; height: 15px; }
+
+    /* glass modal with the prompt */
+    dialog.prompt {
+      margin: auto; /* the page resets every margin to 0; a dialog needs auto to sit in the middle */
+      width: min(720px, calc(100vw - 32px)); max-height: min(82vh, 760px);
+      padding: 0; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 24px; color: var(--text);
+      background: linear-gradient(145deg, rgba(40, 36, 90, 0.72), rgba(10, 14, 40, 0.78));
+      backdrop-filter: blur(22px) saturate(150%); -webkit-backdrop-filter: blur(22px) saturate(150%);
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      overflow: hidden;
+    }
+    dialog.prompt[open] { display: flex; flex-direction: column; animation: pop .25s ease-out; }
+    dialog.prompt::backdrop { background: rgba(3, 4, 13, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+    @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
+    .prompt header { display: flex; align-items: flex-start; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+    .prompt header div { flex: 1; min-width: 0; }
+    .prompt .tag { font: 600 11px/1 system-ui, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+    .prompt h3 { margin-top: 6px; font-size: 1.3rem; line-height: 1.25; }
+    .prompt .close { flex: none; width: 36px; height: 36px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.08); color: #fff; font-size: 18px; cursor: pointer; }
+    .prompt pre {
+      flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 18px 22px;
+      white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere;
+      font: 14px/1.7 ui-monospace, "SF Mono", Menlo, "Apple SD Gothic Neo", monospace; color: #e8ebff;
+    }
+    .prompt footer.actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 22px 18px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+    .prompt .actions button, .prompt .actions a {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 16px; border-radius: 12px;
+      font: 600 14px/1 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; text-decoration: none; cursor: pointer;
+    }
+    .prompt .copy { border: 0; color: #fff; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+    .prompt .go { color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.08); }
+    .prompt .guide { margin-left: auto; color: var(--muted); font-size: 13px; }
+    .prompt .copied { align-self: center; font-size: 13px; color: #9ff0c4; }
+
     footer { color: var(--muted); font-size: 0.85rem; }
+    footer a { color: var(--accent); }
     kbd {
       font: inherit; font-size: 0.8rem;
       padding: 1px 6px; border-radius: 5px;
@@ -227,8 +278,22 @@
       <p class="lead">Three.js 우주 모션 페이지 모음. 카드를 누르면 전체 화면으로 열립니다.</p>
     </header>
     <nav class="grid" id="list"></nav>
-    <footer>페이지에서 <kbd>Esc</kbd>를 누르면 목록으로 돌아옵니다. 마우스를 3초 동안 움직이지 않으면 버튼과 커서가 숨겨집니다.</footer>
+    <footer>카드의 <b>프롬프트</b> 버튼을 누르면 그 페이지를 만든 프롬프트를 볼 수 있습니다. 페이지에서 <kbd>Esc</kbd>를 누르면 목록으로 돌아옵니다. · <a href="https://github.com/winoz2017/webmotion/blob/main/PROMPT-GUIDE.md" target="_blank" rel="noopener">프롬프트 가이드</a></footer>
   </main>
+
+  <dialog class="prompt" id="promptDlg" aria-labelledby="promptTitle">
+    <header>
+      <div><span class="tag" id="promptFile"></span><h3 id="promptTitle"></h3></div>
+      <button type="button" class="close" id="promptClose" aria-label="닫기">×</button>
+    </header>
+    <pre id="promptText"></pre>
+    <footer class="actions">
+      <button type="button" class="copy" id="promptCopy">프롬프트 복사</button>
+      <a class="go" id="promptGo" href="#/">페이지 열기</a>
+      <span class="copied" id="promptCopied" role="status"></span>
+      <a class="guide" href="https://github.com/winoz2017/webmotion/blob/main/PROMPT-GUIDE.md" target="_blank" rel="noopener">전체 프롬프트 가이드 ↗</a>
+    </footer>
+  </dialog>
 
   <section class="view" id="view" hidden>
     <a class="back" id="back" href="#/">
@@ -254,16 +319,59 @@
       { path: "/namsan", file: "namsan-tower.html", title: "남산타워 짓기", desc: "남산 위에 타워가 지어지는 20초. 크레인과 함께 몸체가 오르고, 완공 후 아크샷과 드론샷으로 케이블카·도시·한강을 지나갑니다.", thumb: '<div class="thumb t-namsan"><span class="hill"></span><span class="tw"></span></div>' },
     ];
 
+    const PROMPTS = {
+      "/glass-form": "배경이 우주처럼 보이고, 글래스모피즘으로 input 을 만든 HTML 을 Three.js 로 만들어줘.\n\n- 배경: 반짝이는 별, 나선 은하, 컬러 성운, 대기 글로우·고리가 있는 행성, 가끔 지나가는 유성\n- 마우스를 움직이면 카메라 시차(패럴랙스), 유리 카드도 3D로 살짝 기울기\n- 폼: 이름 / 이메일 / 비밀번호 / 메시지, 떠오르는 라벨, 포커스 시 빛나는 테두리, 발사 버튼\n- 입력에 포커스하거나 타이핑하면 별이 빨라지는 워프, 제출하면 하이퍼스페이스 점프 + 토스트\n- 영상 녹화용: 마우스 없이 자동으로 입력 → 체크 → 제출 → 워프가 반복되게 (사람이 클릭하면 멈춤)\n- 휴대폰을 기울이면 화면도 기울게 (HTTPS, iOS는 탭으로 권한 요청)",
+      "/starfield": "새 파일로 우주 공간의 별이 지나가는 페이지를 Three.js 로 만들어줘. 영상용이라 조작 없이 자동으로.\n\n- 별 5000개가 빛나는 머리 + 꼬리(속도에 비례해 길어짐)로 카메라를 지나쳐 날아오기\n- 14초 주기: 평소 속도 → 가속 → 워프 → 감속, 워프 때 화각이 넓어지고 중심 빛이 밝아짐\n- 뒤쪽에 둥근 성운과 먼 별, 카메라는 천천히 흔들리며 살짝 회전\n- 설정값(속도, 주기, 별 개수)을 파일 맨 위에 모아두기\n- 휴대폰을 기울이면 시점이 따라 움직이게",
+      "/comet": "새 파일로 검은 배경에서 혜성이 타원처럼 돌다가 지나가는 HTML 을 Three.js 로 만들어줘.\n\n- 가운데에 3D 글자 hanyong5 (두께·베벨, 천천히 흔들림, 폰트는 필요한 글자만 파일에 내장)\n- 혜성이 글자를 감싸는 기울어진 고리 궤도를 케플러 운동으로 2바퀴 반 돌고, 궤도를 벗어나 카메라 옆을 스쳐 지나감\n- 꼬리: 파란 이온 꼬리(글자 반대쪽) + 주황 먼지 꼬리(궤도를 따라 휨), 꼬리 길이 설정값(TAIL)\n- 혜성 빛이 글자를 비추게, 글자 앞뒤로 지나가게\n- 화면을 끌면 3D로 회전(관성), 핀치·휠 확대, 더블탭 원위치\n- 오른쪽 아래 시점 변경 버튼(3초 조작 없으면 숨김), ?t=초 로 원하는 시점부터 시작",
+      "/comet-cam": "혜성 궤도 페이지(comet.html)에 혜성에 카메라를 단 시점 모드를 추가해줘.\n\n- 카메라는 혜성 머리 바로 뒤 조금 위, 진행 방향을 보되 가운데 글자 쪽으로 고개를 돌리게\n- 혜성 머리·꼬리 빛은 이 시점에서 작게 해서 렌즈를 가리지 않게\n- 한 바퀴가 끝나 처음으로 돌아갈 때는 잠깐 검게 페이드\n- 화면을 끌면 고개를 돌려 둘러보고, 놓으면 다시 진행 방향\n- ?view=comet 또는 #comet 으로 열기, C 키와 오른쪽 아래 버튼으로 바깥 시점과 전환",
+      "/market": "첨부 사진에서 사람은 제외하고 거리의 모습을 3D 로, 새 파일로 Three.js 로 만들어줘.\n\n- 회색·흰색·연녹색 체크무늬 보도블록, 왼쪽 흰 건물(창살 창문), 오른쪽 빨간 벽돌 건물\n- 1층 가게: 불 켜진 내부(선반·형광등·메뉴판), 가게 사이 기둥, 가끔 셔터 내린 가게\n- 초록 차양, 원형 초록 간판, 세로 노란 조명 간판, 가로 간판 (가게 이름은 일반 이름으로)\n- 진열대, 매달린 조명, 골목 위를 지그재그로 가로지르는 전구 줄, 전봇대와 전선, 골목 끝 아파트, 해질녘 하늘\n- 카메라는 눈높이로 천천히 걸어 들어가고 끝에서 페이드 후 반복\n- 끌어서 둘러보기(더블탭 정면), 휠로 앞뒤 이동, 멈춤/걷기 버튼\n- VR 보기 버튼: 휴대폰을 움직이면 그 방향을 봄 (켠 순간 방향이 정면, 더블탭 재정렬)\n- 한글 간판은 Noto Sans KR 을 로딩한 뒤 그리기",
+      "/globe": "새 파일로 첨부 이미지처럼 지구본을 글래스모피즘으로, 지구가 돌아가는 애니메이션을 Three.js 로 만들어줘. (이미지는 분위기만 참고)\n\n- 짙은 청색 반투명 유리 구체, 가장자리 프레넬 빛, 얇은 바깥 유리막, 대기 빛\n- 대륙은 점으로 (공개 지도 데이터를 비트맵으로 파일에 내장), 위경도선, 뒷면 대륙은 유리 너머로 희미하게\n- 도시 사이를 떠오른 곡선으로 잇고 빛 신호가 흐르게, 서울은 주황색 강조 + 퍼지는 고리\n- 도시 이름표(뒤로 가면 숨김), HUD 글자와 타이머, 유리 정보 카드(서울 기준 지연시간)\n- 서쪽→동쪽 자동 회전, 끌어서 회전(관성)\n- 핀치·휠·더블탭 확대, 오른쪽 +/− 유리 버튼, 확대하면 지구가 가운데로 오고 글은 흐려지게\n- 휴대폰 세로 화면은 지구 위·문구·카드 아래로 배치",
+      "/idea-to-app": "Three.js 로 \"From idea to app with Claude Code\" 글래스모피즘 모션그래픽 설명 장면을 HTML 로 만들어줘. 영상은 만들지 말고 HTML 만.\n\n- 15초, 1920×1080, 모든 애니메이션은 시간 t 하나로 (window.renderAt(t), window.ready, 예열, ?t, ?ui=0, ?q)\n- 배경: 위는 보라, 아래는 파랑, 왼쪽에 붉은 주황빛이 도는 밝은 돔\n- 패널: MeshPhysicalMaterial, transmission, roughness 0.4, 둥글고 두께 있는 유리, Canvas UI 매 프레임\n- 각 장면: 왼쪽에 주황 STEP 0X + 큰 흰 단어, 오른쪽에 비스듬히 기운 유리 오브젝트, 제목은 카메라에 더 가깝게(시차)\n  01 Describe it: 큰 유리 입력창에 \"Build me a habit tracker with streaks.\" 타이핑 → 전송 빛 → 점 → \"On it. Here's the plan.\"\n  02 Plan it: 쌓인 유리 카드, 작업 5개가 미끄러져 들어오고 체크 + 취소선\n  03 Build it: 보라 유리 에디터에 React 코드 타이핑, 알약 모양 파일 타일 6개 공전, \"✓ 12 tests passed\"\n  04 Ship it: 유리 휴대폰 회전 등장, 연속 기록 12, 습관 체크, 막대그래프, 화면 전체 색종이(중력)\n  Reveal: 뒤로 빠지는 와이드 + 어두운 막 + \"ONE CONVERSATION / Idea → App\" + \"Built with Claude Code\" 캡슐\n- 장면 사이 지수형 이징 카메라, 장면 연결 튜브(끝이 빛남), 유리 구체·링·정이십면체, 작은 물방울과 보케\n- HDR + MSAA, 밝은 곳만 블룸, Neutral 톤 매핑, 색수차, 비네팅, 그레인\n- 아래 유리 시간 바 (재생/일시정지, 장면 구간, 끌어서 이동, 조작 없으면 숨김)\n- 장면별 정지 프레임으로 확인",
+      "/run": "키네틱 텍스트 효과 페이지를 만들어줘. 첨부 러닝화의 색감만 쓰고 로고는 넣지 말기.\n\n문구:\n도시를 깨워라.\n거리 위에 리듬을 새겨라.\n너의 속도로.\n너의 방식으로.\nRUN YOUR CITY.\n\n- 역동적이고 빠르게, 12초, 움직임은 t 하나로 계산 (renderAt(t), ?t, ?ui=0)\n- 도시를 깨워라: 글자가 크게 내리꽂히며 잔상·화면 흔들림, 마지막에 줄이 휙 빠짐\n- 거리 위에 리듬을: 다가오는 도로 위로 단어가 박자에 맞춰 떨어지기\n- 너의 속도로: 속도선과 함께 글자가 돌진, 카메라가 뚫고 지나감\n- 너의 방식으로: 글자가 색색으로 뒤집히며 등장, 가운데가 잘려 갈라짐\n- RUN YOUR CITY: 외곽선 문구 띠, 러닝화가 휙 등장, 문구가 찍히듯 내려앉기, 글리치, 플래시\n- 후처리: 모션 블러, 줌 블러, RGB 분리, 블룸, 플래시, 그레인, 비네팅\n- 유리 시간 바, ?img= 로 내 신발 이미지로 바꾸기",
+      "/room": "첨부 이미지를 참고하되 저작권에 위배되지 않게(분위기만 참고, 구도·형태·색은 새로) 새 HTML 파일로 3D 독서 공간을 Three.js 로 만들어줘.\n\n- 원형 나무 바닥, 곡면 벽(책장 / 아치형 창 / 민벽), 전구 줄, 안락의자, 스탠드, 사이드 테이블과 찻주전자, 푸프, 화분, 책 더미\n- 포인트 가구는 글래스모피즘(transmission, roughness 0.4, 둥근 두께): 유리 선반, 유리 갓, 유리 테이블, 유리 꽃병, 곡면 창\n- 20초 t 기반: 낮 → 노을 → 밤 조명, 시점 4개 사이 지수 이징 카메라, 시점마다 왼쪽 VIEW 레이블\n- renderAt(t) · ready · 예열 · ?t · ?ui=0 · ?q\n- 조작은 t 와 분리된 오프셋: 스와이프 궤도 + 관성, 핀치/휠 확대(벽 안 금지), 더블탭 복귀, 물건 탭 → 다가가며 유리 카드\n- 유리 시간 바, 블룸 · 톤매핑 · 색수차 · 비네팅 · 그레인\n- 정지 프레임 · 휴대폰 · 반복성 확인 후 라우터 추가, 푸시",
+      "/namsan": "남산타워를 짓는 장면과, 완료 후 아크샷으로 주위를 돌고 드론샷도 사용하여 여러 기물이 나올 수 있도록 해줘.\nThree.js 를 사용하고 글래스모피즘을 사용하여 20초 정도. t 시간으로 조절하여 고정될 수 있도록.\n디자인 스타일은 low poly style 로.\n\n- 건설: 기초 → 유리 하부 건물 → 작업 틀과 함께 올라가는 몸체 → 전망대 층 → 안테나 → 크레인 철거\n- 크레인은 자연스럽게: 격자 기둥과 삼각 트러스 지브, 트롤리·훅·평형추, 한 칸씩 올라가는 기둥, 타워와 잇는 연결대,\n  야적장에서 자재를 걸어 올려 선회 후 꼭대기에 내려놓는 작업 주기(선회 때 훅이 살짝 흔들림)\n- 아크샷: 전망대 높이에서 타워를 크게 돌기, 유리 정보 패널(높이 236.7m, 해발 479.7m), 노을과 조명 켜짐\n- 드론샷: 솟아오르며 숲, 유리 케이블카, 새 떼, 도시, 한강과 다리를 지나 야경 와이드 + 유리 타이틀 카드\n- 로우폴리: 각진 지형(면마다 단색), 원뿔·다면체 나무, 8각 타워, 산 아래는 회색 블록 도시, 각진 물결, 다면체 구름 (?style=smooth 로 이전 모양)\n- HUD: 단계 제목, 높이 카운터(유리 카드)\n- renderAt(t), ?t, ?ui=0, 유리 시간 바, 스와이프는 t 와 분리된 오프셋, 세로 화면 지원"
+    };
+
     const $ = (id) => document.getElementById(id);
-    $("list").innerHTML = routes.map((r) => `
-      <a class="card" href="#${r.path}">
-        ${r.thumb}
-        <div class="body">
-          <h2>${r.title}</h2>
-          <p>${r.desc}</p>
-          <span class="file">${r.file}</span>
-        </div>
-      </a>`).join("");
+    $("list").innerHTML = routes.map((r, i) => `
+      <article class="card">
+        <a class="open" href="#${r.path}">
+          ${r.thumb}
+          <div class="body">
+            <h2>${r.title}</h2>
+            <p>${r.desc}</p>
+            <span class="file">${r.file}</span>
+          </div>
+        </a>
+        ${PROMPTS[r.path] ? `<button type="button" class="prompt-btn" data-i="${i}" aria-label="${r.title} 프롬프트 보기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 9h8M8 12h5"/></svg>프롬프트</button>` : ""}
+      </article>`).join("");
+
+    // ---------- Prompt modal ----------
+    const dlg = $("promptDlg");
+    $("list").addEventListener("click", (e) => {
+      const btn = e.target.closest(".prompt-btn");
+      if (!btn) return;
+      const r = routes[Number(btn.dataset.i)];
+      $("promptFile").textContent = r.file;
+      $("promptTitle").textContent = r.title;
+      $("promptText").textContent = PROMPTS[r.path];
+      $("promptGo").href = `#${r.path}`;
+      $("promptCopied").textContent = "";
+      $("promptText").scrollTop = 0;
+      dlg.showModal();
+    });
+    $("promptClose").addEventListener("click", () => dlg.close());
+    $("promptGo").addEventListener("click", () => dlg.close());
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }); // click outside the panel
+    $("promptCopy").addEventListener("click", async () => {
+      const text = $("promptText").textContent;
+      try { await navigator.clipboard.writeText(text); $("promptCopied").textContent = "복사했습니다"; }
+      catch (err) { // clipboard blocked: select the text so it can be copied by hand
+        const range = document.createRange(); range.selectNodeContents($("promptText"));
+        const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        $("promptCopied").textContent = "텍스트를 선택했습니다. Ctrl/⌘+C 로 복사하세요";
+      }
+    });
 
     // ---------- Router ----------
     const baseTitle = document.title;

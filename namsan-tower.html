@@ -218,7 +218,7 @@
         const far = Math.hypot(x, z), h = 1.5 + rnd() * rnd() * (far > 90 ? 16 : 9), w = 2 + rnd() * 3, d = 2 + rnd() * 3;
         m4.compose(V(x, 0, z), new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.round(rnd()) * 0.3), V(w, h, d));
         city.setMatrixAt(n, m4);
-        city.setColorAt(n, LOW ? c.set(["#f3d9c8", "#e9e1f2", "#d7e6f2", "#f2e8cf", "#e4d4e8", "#d9eadf"][Math.floor(rnd() * 6)]) : c.setHSL(0.6, 0.05, 0.75 + rnd() * 0.2)); n++;
+        city.setColorAt(n, LOW ? c.set(["#a7a9ae", "#b8babf", "#c6c8cc", "#9b9ea5", "#d0d2d6", "#8f939a"][Math.floor(rnd() * 6)]) : c.setHSL(0.6, 0.03, 0.62 + rnd() * 0.2)); n++; // grey blocks
       }
       city.count = n; city.receiveShadow = true; scene.add(city);
       // the river to the south, with bridges
@@ -277,20 +277,88 @@
       return lerp(RING1, TOP, easeOutExpo(prog(t, 8.0, 9.0)));
     }
 
-    // ---------- tower crane that climbs with the shaft ----------
-    const crane = new THREE.Group(); crane.position.set(2.6, PEAK, -1.6); scene.add(crane);
-    const cMast = new THREE.Mesh((() => { const g = new THREE.BoxGeometry(0.42, 1, 0.42); g.translate(0, 0.5, 0); return g; })(), M.crane); cMast.castShadow = true; crane.add(cMast);
+    // ---------- tower crane: lattice mast, truss jib, trolley and hook, working real lift cycles ----------
+    const CRANE_X = 2.6, CRANE_Z = -1.6;
+    const crane = new THREE.Group(); crane.position.set(CRANE_X, PEAK, CRANE_Z); scene.add(crane);
+    const SECT = 1.0, MAXS = 30, HW = 0.2; // section height, max sections, half width of the mast
+    const inst = (geo, mat, n) => { const m = new THREE.InstancedMesh(geo, mat, n); m.castShadow = true; m.frustumCulled = false; crane.add(m); return m; };
+    // one mast section = 4 corner posts, 4 diagonal braces, 4 top girts (drawn by count, never squashed)
+    const posts = inst(new THREE.BoxGeometry(0.05, SECT, 0.05), M.crane, MAXS * 4);
+    const braces = inst(new THREE.BoxGeometry(0.03, Math.hypot(SECT, HW * 2), 0.03), M.crane, MAXS * 4);
+    const girts = inst(new THREE.BoxGeometry(HW * 2, 0.04, 0.04), M.crane, MAXS * 4);
+    // tie collars from the mast to the shaft every few sections
+    const ties = inst(new THREE.BoxGeometry(1, 0.05, 0.05), M.steel, 8);
     const cTop = new THREE.Group(); crane.add(cTop);
-    const jib = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.32, 0.32), M.crane); jib.position.x = -2.6; jib.castShadow = true; cTop.add(jib);
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(2, 0.3, 0.3), M.crane); counter.position.x = 1.9; cTop.add(counter);
-    const weight = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.6), M.dark); weight.position.set(2.5, -0.3, 0); cTop.add(weight);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.5), new THREE.MeshStandardMaterial({ color: 0xbfd8ee, roughness: 0.2, metalness: 0.3 })); cab.position.set(0.1, -0.35, 0.36); cTop.add(cab);
-    const peakBar = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 0.2), M.crane); peakBar.position.y = 0.85; cTop.add(peakBar);
-    const hookLine = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1, 6), M.dark); cTop.add(hookLine);
-    const load = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.5), M.steel); cTop.add(load);
-    // lattice rungs on the mast
-    const rungs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.04, 0.04), M.dark, 60); crane.add(rungs);
+    const slewDeck = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.7), M.crane); slewDeck.position.y = 0.08; cTop.add(slewDeck);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), new THREE.MeshStandardMaterial({ color: 0xbfd8ee, roughness: 0.2, metalness: 0.3 })); cab.position.set(-0.15, -0.1, 0.42); cTop.add(cab);
+    const frameMat = M.crane;
+    const apexH = 1.5;
+    for (const z of [-HW, HW]) { // A-frame tower head
+      const legA = new THREE.Mesh(new THREE.BoxGeometry(0.05, Math.hypot(apexH, 0.3), 0.05), frameMat); legA.position.set(-0.15, 0.16 + apexH / 2, z * 0.5); legA.rotation.z = Math.atan2(0.3, apexH); cTop.add(legA);
+      const legB = legA.clone(); legB.position.x = 0.15; legB.rotation.z = -Math.atan2(0.3, apexH); cTop.add(legB);
+    }
+    const apex = V(0, 0.16 + apexH, 0);
+    // jib (toward local -x): a triangular truss
+    const JIB = 7.2, CJIB = 2.6, jibY = 0.2;
+    const truss = (len, dir, topH) => {
+      const g = new THREE.Group();
+      for (const z of [-0.17, 0.17]) { const c = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), frameMat); c.position.set(dir * len / 2, 0, z); c.castShadow = true; g.add(c); }
+      const top = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), frameMat); top.position.set(dir * len / 2, topH, 0); top.castShadow = true; g.add(top);
+      const n = Math.round(len / 0.45), d = Math.hypot(len / n, topH, 0.17);
+      const zig = new THREE.InstancedMesh(new THREE.BoxGeometry(0.03, d, 0.03), frameMat, n * 2), mm = new THREE.Matrix4(), q1 = new THREE.Quaternion();
+      for (let i = 0; i < n; i++) for (const side of [0, 1]) {
+        const x0 = dir * (i + (i % 2 ? 1 : 0)) * (len / n), x1 = dir * (i + (i % 2 ? 0 : 1)) * (len / n), z0 = side ? 0.17 : -0.17;
+        const p0 = V(x0, 0, z0), p1 = V(x1, topH, 0), mid = p0.clone().add(p1).multiplyScalar(0.5);
+        q1.setFromUnitVectors(V(0, 1, 0), p1.clone().sub(p0).normalize());
+        mm.compose(mid, q1, V(1, p1.distanceTo(p0) / d, 1)); zig.setMatrixAt(i * 2 + side, mm);
+      }
+      g.add(zig); return g;
+    };
+    const jib = truss(JIB, -1, 0.42); jib.position.y = jibY; cTop.add(jib);
+    const cjib = truss(CJIB, 1, 0.3); cjib.position.y = jibY; cTop.add(cjib);
+    for (let k = 0; k < 3; k++) { const w = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.55, 0.5), new THREE.MeshStandardMaterial({ color: 0x9a978f, roughness: 0.9 })); w.position.set(CJIB - 0.25 - k * 0.3, jibY - 0.25, 0); w.castShadow = true; cTop.add(w); }
+    // pendant ties from the apex to the jib and counter-jib
+    const pend = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([apex, V(-JIB * 0.62, jibY + 0.42, 0), apex, V(CJIB, jibY + 0.3, 0)]), new THREE.LineBasicMaterial({ color: 0x2a2f38 }));
+    cTop.add(pend);
+    // trolley, hoist rope, hook block and the load
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.12, 0.42), M.dark); cTop.add(trolley);
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 5), M.dark); cTop.add(rope);
+    const hook = new THREE.Group(); cTop.add(hook);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.14), M.crane); hook.add(block);
+    const hk = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.02, 6, 12, Math.PI * 1.4), M.dark); hk.position.y = -0.16; hk.rotation.z = Math.PI * 0.8; hook.add(hk);
+    const load = new THREE.Group(); hook.add(load);
+    for (let k = 0; k < 3; k++) { const beam = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 0.12), M.steel); beam.position.set(0, -0.5 - k * 0.11, (k - 1) * 0.13); beam.castShadow = true; load.add(beam); }
+    const sling = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([V(0, -0.2, 0), V(-0.5, -0.45, 0), V(0, -0.2, 0), V(0.5, -0.45, 0)]), new THREE.LineBasicMaterial({ color: 0x2a2f38 })); load.add(sling);
+    // a laydown yard with stacked materials on the plaza
+    const YARD = V(4.3, 0, 2.2); // on the flat summit plaza
+    for (let k = 0; k < 6; k++) { const s2 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 0.12), M.steel); s2.position.set(YARD.x + (k % 2) * 0.05, PEAK + 0.05 + Math.floor(k / 2) * 0.11, YARD.z + (k % 3 - 1) * 0.14); s2.castShadow = true; scene.add(s2); }
+    // the jib's world angle for a point on the plaza (local -x of the crane points at it)
+    const angleTo = (x, z) => Math.atan2(z - CRANE_Z, -(x - CRANE_X));
+    const TH_PICK = angleTo(YARD.x, YARD.z), TH_PLACE = angleTo(0, 0);
+    const R_PICK = Math.hypot(YARD.x - CRANE_X, YARD.z - CRANE_Z), R_PLACE = Math.hypot(CRANE_X, CRANE_Z);
+    const R_PARK = 2.2, TH_PARK = TH_PLACE + 1.9;
 
+    // crane state from t: mast climbs a section at a time, lift cycles while building, then parks and comes down
+    function craneAt(t, top) {
+      const LIFT = 2.0, T0 = 0.8, T1 = 8.6;
+      const target = Math.max(top, 2) + 3.4;
+      const nS = Math.floor(target / SECT), jack = smooth(prog(target / SECT - nS, 0.7, 1)); // hold, then jack up a section
+      const up = easeOutExpo(prog(t, 0.15, 1.0));
+      const down = prog(t, 9.0, 9.85), downS = Math.floor(down * 8) / 8 + smooth((down * 8) % 1) / 8; // climbs down section by section
+      const mastH = Math.max(1, (nS + jack) * SECT) * up * (1 - downS);
+      let theta = TH_PARK, radius = R_PARK, hookY = 1.2, carry = 0, sway = 0;
+      if (t >= T0 && t < T1) {
+        const u = ((t - T0) % LIFT) / LIFT, topY = top + 0.35, yardY = 0.35, travel = Math.max(topY, yardY) + 1.0;
+        if (u < 0.12) { theta = TH_PICK; radius = R_PICK; hookY = lerp(travel, yardY, smooth(prog(u, 0, 0.1))); carry = u > 0.09 ? 1 : 0; }
+        else if (u < 0.36) { theta = TH_PICK; radius = R_PICK; hookY = lerp(yardY, travel, smooth(prog(u, 0.12, 0.36))); carry = 1; }
+        else if (u < 0.62) { const k = smooth(prog(u, 0.36, 0.62)); theta = lerp(TH_PICK, TH_PLACE, k); radius = lerp(R_PICK, R_PLACE, k); hookY = travel; carry = 1; sway = Math.sin(k * Math.PI) * 0.12; }
+        else if (u < 0.8) { theta = TH_PLACE; radius = R_PLACE; hookY = lerp(travel, topY, smooth(prog(u, 0.62, 0.78))); carry = u < 0.77 ? 1 : 0; sway = Math.sin((u - 0.62) * 40) * 0.04 * (1 - prog(u, 0.62, 0.8)); }
+        else { const k = smooth(prog(u, 0.8, 1)); theta = lerp(TH_PLACE, TH_PICK, k); radius = lerp(R_PLACE, R_PICK, k); hookY = lerp(topY, travel, smooth(prog(u, 0.8, 0.9))); sway = -Math.sin(k * Math.PI) * 0.08; }
+      } else if (t >= T1) { const k = smooth(prog(t, T1, 9.0)); theta = lerp(TH_PLACE, TH_PARK, k); radius = lerp(R_PLACE, R_PARK, k); hookY = mastH - 1.2; }
+      else { theta = lerp(TH_PARK, TH_PICK, smooth(prog(t, 0.3, T0))); radius = lerp(R_PARK, R_PICK, smooth(prog(t, 0.3, T0))); hookY = Math.max(1.2, mastH - 1.5); }
+      hookY = Math.min(hookY, mastH + jibY - 0.45);
+      return { mastH, theta, radius, hookY, carry, sway };
+    }
     // ---------- glass cable car ----------
     const CABLE_A = V(7, PEAK - 0.6, 1), CABLE_B = V(70, 1.2, 8.4);
     {
@@ -519,20 +587,38 @@
       stripes.repeat.set(1, 6);
       beacon.visible = ak > 0.98;
 
-      // crane climbs with the work, slews, then comes down
-      const craneIn = easeOutExpo(prog(t, 0.2, 1.2)), craneOut = smooth(prog(t, 9.0, 9.8));
-      const craneH = (Math.max(top, 2) + 3.2) * (1 - craneOut) * craneIn;
-      crane.visible = craneH > 0.05;
-      cMast.scale.set(1, Math.max(0.001, craneH), 1);
-      cTop.position.y = craneH;
-      cTop.rotation.y = 0.6 + Math.sin(t * 0.9) * 0.9 + (t > 8 ? (t - 8) * 1.2 : 0);
-      const hookLen = 1.2 + 1.6 * (0.5 + 0.5 * Math.sin(t * 1.7)), hookX = -4.2 + Math.sin(t * 0.7) * 1.2;
-      hookLine.position.set(hookX, -hookLen / 2, 0); hookLine.scale.set(1, hookLen, 1);
-      load.position.set(hookX, -hookLen - 0.2, 0);
-      // only draw the rungs that fit the mast (a squashed instance renders as a black slab)
-      rungs.count = clamp(Math.floor(craneH / 0.5), 0, 60);
-      for (let i = 0; i < rungs.count; i++) { m4.compose(V(0, i * 0.5, (i % 2 ? 0.2 : -0.2)), qq.set(0, 0, 0, 1), V(1, 1, 1)); rungs.setMatrixAt(i, m4); }
-      rungs.instanceMatrix.needsUpdate = true;
+      // crane: mast sections, slewing jib, trolley, hoist and load
+      const cs = craneAt(t, top);
+      crane.visible = cs.mastH > 0.6 && t < 9.9;
+      const nS = Math.min(MAXS, Math.ceil(cs.mastH / SECT));
+      posts.count = braces.count = girts.count = nS * 4;
+      for (let i = 0; i < nS; i++) {
+        const y0 = cs.mastH - (i + 1) * SECT; // build from the top down, so the newest section is at the top
+        for (let k = 0; k < 4; k++) {
+          const sx = k & 1 ? HW : -HW, sz = k & 2 ? HW : -HW;
+          m4.compose(V(sx, y0 + SECT / 2, sz), qq.set(0, 0, 0, 1), V(1, 1, 1)); posts.setMatrixAt(i * 4 + k, m4);
+          const face = k; // diagonal brace on each face
+          const ang = Math.atan2(HW * 2, SECT) * (i % 2 ? 1 : -1);
+          const pos = face < 2 ? V(0, y0 + SECT / 2, face ? HW : -HW) : V(face === 2 ? HW : -HW, y0 + SECT / 2, 0);
+          const rot = face < 2 ? new THREE.Euler(0, 0, ang) : new THREE.Euler(ang, 0, 0);
+          m4.compose(pos, qq.setFromEuler(rot), V(1, 1, 1)); braces.setMatrixAt(i * 4 + k, m4);
+          const gp = face < 2 ? V(0, y0 + SECT, face ? HW : -HW) : V(face === 2 ? HW : -HW, y0 + SECT, 0);
+          m4.compose(gp, qq.setFromEuler(new THREE.Euler(0, face < 2 ? 0 : Math.PI / 2, 0)), V(1, 1, 1)); girts.setMatrixAt(i * 4 + k, m4);
+        }
+      }
+      [posts, braces, girts].forEach((m) => (m.instanceMatrix.needsUpdate = true));
+      // ties to the shaft where it already exists
+      const tieDir = V(-CRANE_X, 0, -CRANE_Z), tieLen = tieDir.length() - 0.55; tieDir.normalize();
+      let nt = 0;
+      for (let y = 3; y < cs.mastH - 1.5 && nt < 8; y += 3) { if (y > sh) break; m4.compose(V(tieDir.x * tieLen / 2, y, tieDir.z * tieLen / 2), qq.setFromAxisAngle(V(0, 1, 0), Math.atan2(-tieDir.z, tieDir.x)), V(tieLen, 1, 1)); ties.setMatrixAt(nt++, m4); }
+      ties.count = nt; ties.instanceMatrix.needsUpdate = true;
+      cTop.position.y = cs.mastH; cTop.rotation.y = cs.theta;
+      trolley.position.set(-cs.radius, jibY - 0.06, 0);
+      const ropeLen = Math.max(0.2, (cs.mastH + jibY - 0.12) - cs.hookY);
+      rope.position.set(-cs.radius, jibY - 0.12 - ropeLen / 2, 0); rope.scale.set(1, ropeLen, 1);
+      hook.position.set(-cs.radius, jibY - 0.12 - ropeLen, 0); hook.rotation.set(cs.sway * 0.6, 0, cs.sway);
+      rope.rotation.z = cs.sway * 0.5;
+      load.visible = cs.carry > 0;
 
       // cable cars shuttle up and down
       cars.forEach((car, i) => {
