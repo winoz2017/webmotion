@@ -66,6 +66,9 @@
     const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
     const RW = Math.round(W * Q), RH = Math.round(H * Q);
     const SANS = '"Noto Sans KR", Inter, -apple-system, system-ui, sans-serif';
+    // design style: low poly by default (faceted, flat-shaded, few segments); ?style=smooth for the earlier look
+    const LOW = params.get("style") !== "smooth";
+    const SEG = (n) => (LOW ? Math.max(6, Math.round(n / 6)) : n); // radial segments
 
     // ---------- helpers ----------
     const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -141,24 +144,42 @@
       return lerp(h, PEAK, flat);
     };
     {
-      const g = new THREE.PlaneGeometry(320, 320, 220, 220); g.rotateX(-Math.PI / 2);
-      const pos = g.attributes.position, colors = [];
-      const grass = col("#4f7a3a"), deep = col("#2f5528"), rock = col("#6f6a5c"), plaza = col("#8f897c"), city = col("#8c8d90");
-      const c = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), z = pos.getZ(i), y = hill(x, z);
-        pos.setY(i, y);
-        const r = Math.hypot(x, z);
-        if (r < 6) c.copy(plaza); else if (y < 1.2) c.copy(city); else c.copy(grass).lerp(deep, clamp(0.5 + Math.sin(x * 0.3) * Math.cos(z * 0.27) * 0.5)).lerp(rock, clamp((y - 20) / 6) * 0.4);
-        colors.push(c.r, c.g, c.b);
+      let g = new THREE.PlaneGeometry(320, 320, LOW ? 90 : 220, LOW ? 90 : 220); g.rotateX(-Math.PI / 2);
+      const grass = col(LOW ? "#7bb25a" : "#4f7a3a"), deep = col(LOW ? "#4f8a48" : "#2f5528"), rock = col(LOW ? "#a79a82" : "#6f6a5c"), plaza = col(LOW ? "#cbbfa8" : "#8f897c"), city = col(LOW ? "#b9b4c8" : "#8c8d90");
+      const c = new THREE.Color(), jr = seeded(21);
+      const colourAt = (x, z, y) => { const r = Math.hypot(x, z); if (r < 6) return c.copy(plaza); if (y < 1.2) return c.copy(city); return c.copy(grass).lerp(deep, clamp(0.5 + Math.sin(x * 0.3) * Math.cos(z * 0.27) * 0.5)).lerp(rock, clamp((y - 20) / 6) * 0.4); };
+      { // heights (and, for low poly, a little sideways jitter so the facets are irregular)
+        const pos = g.attributes.position, step = 320 / (LOW ? 90 : 220);
+        for (let i = 0; i < pos.count; i++) {
+          let x = pos.getX(i), z = pos.getZ(i);
+          if (LOW && Math.abs(x) < 159 && Math.abs(z) < 159) { x += (jr() - 0.5) * step * 0.6; z += (jr() - 0.5) * step * 0.6; }
+          pos.setXYZ(i, x, hill(x, z), z);
+        }
+      }
+      const colors = [];
+      if (LOW) { // one flat colour per triangle
+        g = g.toNonIndexed();
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i += 3) {
+          const x = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3, z = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3, y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+          colourAt(x, z, y).offsetHSL(0, 0, (jr() - 0.5) * 0.05);
+          for (let k = 0; k < 3; k++) colors.push(c.r, c.g, c.b);
+        }
+      } else {
+        const pos = g.attributes.position;
+        for (let i = 0; i < pos.count; i++) { colourAt(pos.getX(i), pos.getZ(i), pos.getY(i)); colors.push(c.r, c.g, c.b); }
       }
       g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3)); g.computeVertexNormals();
-      const ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+      const ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: LOW }));
       ground.receiveShadow = true; scene.add(ground);
       // trees: instanced cones in two tones, kept off the plaza and the cable-car line
       const N = 2600, rnd = seeded(5);
-      const trunk = new THREE.ConeGeometry(0.9, 2.6, 7); trunk.translate(0, 1.3, 0);
-      const trees = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ roughness: 0.9 }), N);
+      const trunk = new THREE.ConeGeometry(0.9, 2.6, LOW ? 5 : 7); trunk.translate(0, 1.3, 0);
+      const trees = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: LOW }), N);
+      // round, faceted broadleaf trees mixed in (low poly only)
+      const blobGeo = new THREE.IcosahedronGeometry(1.0, 0); blobGeo.translate(0, 1.5, 0);
+      const blobs = new THREE.InstancedMesh(blobGeo, new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), LOW ? 900 : 0);
+      let nb = 0;
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
       let n = 0;
       for (let k = 0; k < N * 3 && n < N; k++) {
@@ -167,13 +188,15 @@
         const dLine = Math.abs((z - 0.12 * x) / Math.hypot(1, 0.12)); if (x > 4 && dLine < 3) continue; // cable-car corridor
         const s = 0.55 + rnd() * 0.6;
         m4.compose(V(x, y - 0.2, z), q.setFromAxisAngle(V(0, 1, 0), rnd() * 6), V(s, s * (0.8 + rnd() * 0.5), s));
-        trees.setMatrixAt(n, m4); trees.setColorAt(n, c.set(rnd() < 0.5 ? "#2e6b35" : "#3f7f3a").offsetHSL(0, 0, (rnd() - 0.5) * 0.06)); n++;
+        if (LOW && nb < 900 && rnd() < 0.3) { m4.compose(V(x, y - 0.3, z), q.setFromEuler(new THREE.Euler(rnd(), rnd() * 6, rnd())), V(s * 1.05, s * 1.1, s * 1.05)); blobs.setMatrixAt(nb, m4); blobs.setColorAt(nb, c.set(["#9cc95a", "#7fb04f", "#c2d66a", "#e0a95a"][Math.floor(rnd() * 4)])); nb++; continue; }
+        trees.setMatrixAt(n, m4); trees.setColorAt(n, c.set(LOW ? (rnd() < 0.5 ? "#3d8a4a" : "#57a05a") : rnd() < 0.5 ? "#2e6b35" : "#3f7f3a").offsetHSL(0, 0, (rnd() - 0.5) * 0.06)); n++;
       }
       trees.count = n; trees.castShadow = true; trees.receiveShadow = true; scene.add(trees);
+      if (LOW) { blobs.count = nb; blobs.castShadow = blobs.receiveShadow = true; scene.add(blobs); }
     }
 
     // ---------- city, river and bridges ----------
-    const cityMats = [];
+    const cityMats = []; let riverMesh, riverBase;
     {
       const win = document.createElement("canvas"); win.width = 64; win.height = 128;
       const g = win.getContext("2d"), r = seeded(12);
@@ -184,7 +207,7 @@
       const f = facade.getContext("2d"); f.fillStyle = "#d9dde3"; f.fillRect(0, 0, 64, 128);
       for (let y = 4; y < 128; y += 8) for (let x = 4; x < 64; x += 10) { f.fillStyle = "#6b7a8f"; f.fillRect(x, y, 6, 4); }
       const facTex = new THREE.CanvasTexture(facade); facTex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshStandardMaterial({ map: facTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0, roughness: 0.7 });
+      const mat = new THREE.MeshStandardMaterial({ map: LOW ? null : facTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0, roughness: 0.8, flatShading: LOW });
       cityMats.push(mat);
       const N = 1400, box = new THREE.BoxGeometry(1, 1, 1); box.translate(0, 0.5, 0);
       const city = new THREE.InstancedMesh(box, mat, N), m4 = new THREE.Matrix4(), rnd = seeded(77), c = new THREE.Color();
@@ -194,11 +217,13 @@
         if (hill(x, z) > 1.6 || (z > 72 && z < 104)) continue; // off the hill, out of the river
         const far = Math.hypot(x, z), h = 1.5 + rnd() * rnd() * (far > 90 ? 16 : 9), w = 2 + rnd() * 3, d = 2 + rnd() * 3;
         m4.compose(V(x, 0, z), new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.round(rnd()) * 0.3), V(w, h, d));
-        city.setMatrixAt(n, m4); city.setColorAt(n, c.setHSL(0.6, 0.05, 0.75 + rnd() * 0.2)); n++;
+        city.setMatrixAt(n, m4);
+        city.setColorAt(n, LOW ? c.set(["#f3d9c8", "#e9e1f2", "#d7e6f2", "#f2e8cf", "#e4d4e8", "#d9eadf"][Math.floor(rnd() * 6)]) : c.setHSL(0.6, 0.05, 0.75 + rnd() * 0.2)); n++;
       }
       city.count = n; city.receiveShadow = true; scene.add(city);
       // the river to the south, with bridges
-      const river = new THREE.Mesh(new THREE.PlaneGeometry(700, 30), new THREE.MeshStandardMaterial({ color: 0x5b7fa6, roughness: 0.12, metalness: 0.3 }));
+      const river = new THREE.Mesh(LOW ? new THREE.PlaneGeometry(700, 30, 140, 6).toNonIndexed() : new THREE.PlaneGeometry(700, 30), new THREE.MeshStandardMaterial({ color: LOW ? 0x6fa6d8 : 0x5b7fa6, roughness: LOW ? 0.4 : 0.12, metalness: LOW ? 0.05 : 0.3, flatShading: LOW }));
+      riverMesh = river; riverBase = river.geometry.attributes.position.array.slice();
       river.rotation.x = -Math.PI / 2; river.position.set(0, 0.05, 88); scene.add(river);
       for (const x of [-120, -60, 0, 60, 120]) {
         const b = new THREE.Mesh(new THREE.BoxGeometry(3, 0.6, 34), new THREE.MeshStandardMaterial({ color: 0xcfd3d8, roughness: 0.6 })); b.position.set(x, 1.0, 88); scene.add(b);
@@ -222,24 +247,24 @@
     const tower = new THREE.Group(); tower.position.y = PEAK; scene.add(tower);
     const part = (geo, mat, y = 0) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.castShadow = m.receiveShadow = true; tower.add(m); return m; };
     const S_TOP = 12.5, CAP0 = 12.5, CAP1 = 15.3, UP1 = 17.0, RING1 = 17.4, TOP = 23.67; // 1 unit = 10 m, top at 236.7 m
-    const foundation = part(new THREE.CylinderGeometry(3.4, 3.6, 0.3, 48), M.found, -0.1);
-    const podiumGlass = part((() => { const g = new THREE.CylinderGeometry(2.7, 2.9, 1, 48, 1, true); g.translate(0, 0.5, 0); return g; })(), frosted({ roughness: 0.3, color: 0xcfe2ff }), 0);
-    const podiumRoof = part(new THREE.CylinderGeometry(2.95, 2.95, 0.18, 48), M.concrete, 0);
-    const shaft = part((() => { const g = new THREE.CylinderGeometry(0.46, 0.6, 1, 40); g.translate(0, 0.5, 0); return g; })(), M.concrete, 0);
+    const foundation = part(new THREE.CylinderGeometry(3.4, 3.6, 0.3, SEG(48)), M.found, -0.1);
+    const podiumGlass = part((() => { const g = new THREE.CylinderGeometry(2.7, 2.9, 1, SEG(48), 1, true); g.translate(0, 0.5, 0); return g; })(), frosted({ roughness: 0.3, color: 0xcfe2ff }), 0);
+    const podiumRoof = part(new THREE.CylinderGeometry(2.95, 2.95, 0.18, SEG(48)), M.concrete, 0);
+    const shaft = part((() => { const g = new THREE.CylinderGeometry(0.46, 0.6, 1, LOW ? 8 : 40); g.translate(0, 0.5, 0); return g; })(), M.concrete, 0);
     const slipform = part(new THREE.CylinderGeometry(0.85, 0.85, 0.5, 32, 1, true), M.steel, 0); slipform.material = M.steel;
     const workLights = []; for (let k = 0; k < 4; k++) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })); tower.add(s); workLights.push(s); }
     // observatory: stacked bands, glass and concrete
     const BANDS = [];
     for (let i = 0; i < 7; i++) {
       const h = (CAP1 - CAP0) / 7, r = i === 0 || i === 6 ? 1.0 : 1.18 + (i % 2 ? 0.06 : 0);
-      const m = part(new THREE.CylinderGeometry(r, r * 0.97, h * 0.98, 48), i % 2 ? glassBand : M.concrete, 0);
+      const m = part(new THREE.CylinderGeometry(r, r * 0.97, h * 0.98, LOW ? 8 : 48), i % 2 ? glassBand : M.concrete, 0);
       m.userData = { y: CAP0 + h * (i + 0.5), i };
       BANDS.push(m);
     }
-    const upper = part((() => { const g = new THREE.CylinderGeometry(0.42, 0.48, 1, 32); g.translate(0, 0.5, 0); return g; })(), M.concrete, CAP1);
-    const ring = part(new THREE.CylinderGeometry(0.75, 0.75, RING1 - UP1, 32), M.concrete, (UP1 + RING1) / 2);
+    const upper = part((() => { const g = new THREE.CylinderGeometry(0.42, 0.48, 1, LOW ? 8 : 32); g.translate(0, 0.5, 0); return g; })(), M.concrete, CAP1);
+    const ring = part(new THREE.CylinderGeometry(0.75, 0.75, RING1 - UP1, LOW ? 8 : 32), M.concrete, (UP1 + RING1) / 2);
     const antMat = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.5, emissive: 0xff3322, emissiveIntensity: 0 });
-    const ANT = [0.16, 0.11, 0.07].map((r, i) => { const g = new THREE.CylinderGeometry(r * 0.85, r, 1, 16); g.translate(0, 0.5, 0); const m = part(g, antMat, RING1); m.userData.i = i; return m; });
+    const ANT = [0.16, 0.11, 0.07].map((r, i) => { const g = new THREE.CylinderGeometry(r * 0.85, r, 1, LOW ? 6 : 16); g.translate(0, 0.5, 0); const m = part(g, antMat, RING1); m.userData.i = i; return m; });
     const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff3020, toneMapped: false })); beacon.position.y = TOP + 0.08; tower.add(beacon);
     const crown = new THREE.PointLight(0x9fc0ff, 0, 40, 2); crown.position.y = 14; tower.add(crown);
 
@@ -439,6 +464,19 @@
     });
     const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); };
 
+    // ---------- low poly clouds ----------
+    const clouds = [];
+    if (LOW) {
+      const r = seeded(303), cm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, emissive: 0xffe6f0, emissiveIntensity: 0.15 });
+      for (let i = 0; i < 14; i++) {
+        const g = new THREE.Group();
+        for (let k = 0; k < 4; k++) { const b = new THREE.Mesh(new THREE.IcosahedronGeometry(2.2 + r() * 2, 0), cm); b.position.set((k - 1.5) * 3 + r(), r() * 1.5, r() * 2); b.scale.y = 0.65; g.add(b); }
+        const base = V((r() - 0.5) * 360, 46 + r() * 30, (r() - 0.5) * 360);
+        g.rotation.y = r() * 6; scene.add(g); clouds.push({ g, base, sp: 0.6 + r() * 0.8 });
+      }
+      scene.traverse((o) => { if (o.material && o.material.isMeshStandardMaterial && !o.material.isMeshPhysicalMaterial) { o.material.flatShading = true; o.material.needsUpdate = true; } });
+    }
+
     // ---------- one frame ----------
     const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), WHITE = new THREE.Color(1, 1, 1);
     function renderAt(tIn, withUser = !CAPTURE) {
@@ -526,6 +564,13 @@
         p.face.material.opacity = k;
       });
 
+      // clouds drift, water ripples (both from t)
+      clouds.forEach((cl) => cl.g.position.copy(cl.base).add(V(t * cl.sp, 0, t * cl.sp * 0.3)));
+      if (LOW && riverMesh) {
+        const arr = riverMesh.geometry.attributes.position.array;
+        for (let i = 0; i < arr.length; i += 3) arr[i + 2] = riverBase[i + 2] + Math.sin(riverBase[i] * 0.35 + t * 2.2) * 0.12 + Math.cos(riverBase[i + 1] * 0.8 + t * 1.6) * 0.08;
+        riverMesh.geometry.attributes.position.needsUpdate = true; riverMesh.geometry.computeVertexNormals();
+      }
       sky.position.copy(camera.position);
       drawHud(t);
       renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
