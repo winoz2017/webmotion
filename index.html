@@ -240,6 +240,11 @@
     .prompt .guide { margin-left: auto; color: var(--muted); font-size: 13px; }
     .prompt .copied { align-self: center; font-size: 13px; color: #9ff0c4; }
 
+    /* thumbnail: low poly trail */
+    .t-trail { background: conic-gradient(from 200deg at 30% 60%, #d8d1c9, #b9b0a7, #e6e0d9, #c4bcb3, #d8d1c9); }
+    .t-trail .path { position: absolute; left: 8%; right: 10%; top: 38%; height: 70px; border: 12px solid #7a3828; border-color: #7a3828 transparent transparent transparent; border-radius: 50%; transform: rotate(-8deg); }
+    .t-trail .ball { position: absolute; left: 58%; top: 26%; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, rgba(220, 235, 255, 0.5) 45%, rgba(255, 255, 255, 0.15)); border: 1px solid rgba(255, 255, 255, 0.8); box-shadow: 0 6px 14px rgba(60, 30, 20, 0.35); }
+
     footer { color: var(--muted); font-size: 0.85rem; }
     footer a { color: var(--accent); }
     kbd {
@@ -317,6 +322,7 @@
       { path: "/run", file: "kinetic-run.html", title: "Run Your City", desc: "12초 키네틱 타이포그래피. 도시를 깨워라부터 RUN YOUR CITY까지, 모션 블러·줌 블러·RGB 분리 후처리가 들어갑니다.", thumb: '<div class="thumb t-run"><b>RUN YOUR<br><i>CITY.</i></b></div>' },
       { path: "/room", file: "room-3d.html", title: "Reading Nook 3D", desc: "곡면 책장과 창이 있는 3D 독서 공간. 20초 동안 낮→노을→밤, 시점 4개. 끌어서 돌리고, 물건을 누르면 다가갑니다.", thumb: '<div class="thumb t-room"><span class="wall"></span><span class="lamp"></span></div>' },
       { path: "/namsan", file: "namsan-tower.html", title: "남산타워 짓기", desc: "남산 위에 타워가 지어지는 20초. 크레인과 함께 몸체가 오르고, 완공 후 아크샷과 드론샷으로 케이블카·도시·한강을 지나갑니다.", thumb: '<div class="thumb t-namsan"><span class="hill"></span><span class="tw"></span></div>' },
+      { path: "/trail", file: "mountain-trail.html", title: "로우폴리 산길", desc: "유리 공이 산길 위로 떨어져 굴러 내려가는 30초. 흔들다리를 건너고 절벽에서 뛰어 아랫길로 내려갑니다.", thumb: '<div class="thumb t-trail"><span class="path"></span><span class="ball"></span></div>' },
     ];
 
     const PROMPTS = {
@@ -329,6 +335,7 @@
       "/idea-to-app": "Three.js 로 \"From idea to app with Claude Code\" 글래스모피즘 모션그래픽 설명 장면을 HTML 로 만들어줘. 영상은 만들지 말고 HTML 만.\n\n- 15초, 1920×1080, 모든 애니메이션은 시간 t 하나로 (window.renderAt(t), window.ready, 예열, ?t, ?ui=0, ?q)\n- 배경: 위는 보라, 아래는 파랑, 왼쪽에 붉은 주황빛이 도는 밝은 돔\n- 패널: MeshPhysicalMaterial, transmission, roughness 0.4, 둥글고 두께 있는 유리, Canvas UI 매 프레임\n- 각 장면: 왼쪽에 주황 STEP 0X + 큰 흰 단어, 오른쪽에 비스듬히 기운 유리 오브젝트, 제목은 카메라에 더 가깝게(시차)\n  01 Describe it: 큰 유리 입력창에 \"Build me a habit tracker with streaks.\" 타이핑 → 전송 빛 → 점 → \"On it. Here's the plan.\"\n  02 Plan it: 쌓인 유리 카드, 작업 5개가 미끄러져 들어오고 체크 + 취소선\n  03 Build it: 보라 유리 에디터에 React 코드 타이핑, 알약 모양 파일 타일 6개 공전, \"✓ 12 tests passed\"\n  04 Ship it: 유리 휴대폰 회전 등장, 연속 기록 12, 습관 체크, 막대그래프, 화면 전체 색종이(중력)\n  Reveal: 뒤로 빠지는 와이드 + 어두운 막 + \"ONE CONVERSATION / Idea → App\" + \"Built with Claude Code\" 캡슐\n- 장면 사이 지수형 이징 카메라, 장면 연결 튜브(끝이 빛남), 유리 구체·링·정이십면체, 작은 물방울과 보케\n- HDR + MSAA, 밝은 곳만 블룸, Neutral 톤 매핑, 색수차, 비네팅, 그레인\n- 아래 유리 시간 바 (재생/일시정지, 장면 구간, 끌어서 이동, 조작 없으면 숨김)\n- 장면별 정지 프레임으로 확인",
       "/run": "키네틱 텍스트 효과 페이지를 만들어줘. 첨부 러닝화의 색감만 쓰고 로고는 넣지 말기.\n\n문구:\n도시를 깨워라.\n거리 위에 리듬을 새겨라.\n너의 속도로.\n너의 방식으로.\nRUN YOUR CITY.\n\n- 역동적이고 빠르게, 12초, 움직임은 t 하나로 계산 (renderAt(t), ?t, ?ui=0)\n- 도시를 깨워라: 글자가 크게 내리꽂히며 잔상·화면 흔들림, 마지막에 줄이 휙 빠짐\n- 거리 위에 리듬을: 다가오는 도로 위로 단어가 박자에 맞춰 떨어지기\n- 너의 속도로: 속도선과 함께 글자가 돌진, 카메라가 뚫고 지나감\n- 너의 방식으로: 글자가 색색으로 뒤집히며 등장, 가운데가 잘려 갈라짐\n- RUN YOUR CITY: 외곽선 문구 띠, 러닝화가 휙 등장, 문구가 찍히듯 내려앉기, 글리치, 플래시\n- 후처리: 모션 블러, 줌 블러, RGB 분리, 블룸, 플래시, 그레인, 비네팅\n- 유리 시간 바, ?img= 로 내 신발 이미지로 바꾸기",
       "/room": "첨부 이미지를 참고하되 저작권에 위배되지 않게(분위기만 참고, 구도·형태·색은 새로) 새 HTML 파일로 3D 독서 공간을 Three.js 로 만들어줘.\n\n- 원형 나무 바닥, 곡면 벽(책장 / 아치형 창 / 민벽), 전구 줄, 안락의자, 스탠드, 사이드 테이블과 찻주전자, 푸프, 화분, 책 더미\n- 포인트 가구는 글래스모피즘(transmission, roughness 0.4, 둥근 두께): 유리 선반, 유리 갓, 유리 테이블, 유리 꽃병, 곡면 창\n- 20초 t 기반: 낮 → 노을 → 밤 조명, 시점 4개 사이 지수 이징 카메라, 시점마다 왼쪽 VIEW 레이블\n- renderAt(t) · ready · 예열 · ?t · ?ui=0 · ?q\n- 조작은 t 와 분리된 오프셋: 스와이프 궤도 + 관성, 핀치/휠 확대(벽 안 금지), 더블탭 복귀, 물건 탭 → 다가가며 유리 카드\n- 유리 시간 바, 블룸 · 톤매핑 · 색수차 · 비네팅 · 그레인\n- 정지 프레임 · 휴대폰 · 반복성 확인 후 라우터 추가, 푸시",
+      "/trail": "참고 이미지(로우폴리 바위 산길)처럼 low poly style 로 산에 난 길을 표시하고, 공이 떨어져 굴러 내려가는 30초 페이지를 만들어줘. (이미지는 스타일만 참고, 지형·구도는 새로)\nThree.js 를 사용하고 공은 글래스모피즘, 모든 움직임은 t 시간으로 조절.\n\n- 로우폴리 바위 산: 각진 다면체 바위, 면마다 평평한 음영, 따뜻한 안개 낀 하늘\n- 산을 감아 내려가는 붉은 흙길, 바깥쪽에 나무 말뚝과 처진 밧줄 난간\n- 흔들다리: 판자와 손잡이 밧줄이 처지고, 공이 지나가는 자리가 출렁임\n- 유리 공: 하늘에서 떨어져 튕긴 뒤 경사를 따라 가속하며 굴러감(실제 회전), 다리 건너기,\n  길 끝 절벽에서 아랫길로 점프 후 착지, 바닥 광장에서 멈춤\n- 공의 움직임은 고정 간격으로 미리 계산한 표에서 t 로 찾기 (같은 t = 같은 화면)\n- 장면별 카메라: 낙하 / 산길 추격 / 다리 옆 / 점프 아래 / 하산 / 도착 와이드 (카메라는 항상 산 바깥쪽)\n- HUD: 장면 제목, 속도·거리 유리 카드, 마지막 유리 타이틀 카드\n- renderAt(t), ?t, ?ui=0, 유리 시간 바, 스와이프·핀치는 t 와 분리된 오프셋, 세로 화면\n- 블룸 · Neutral 톤 매핑 · 색수차 · 비네팅 · 그레인",
       "/namsan": "남산타워를 짓는 장면과, 완료 후 아크샷으로 주위를 돌고 드론샷도 사용하여 여러 기물이 나올 수 있도록 해줘.\nThree.js 를 사용하고 글래스모피즘을 사용하여 20초 정도. t 시간으로 조절하여 고정될 수 있도록.\n디자인 스타일은 low poly style 로.\n\n- 건설: 기초 → 유리 하부 건물 → 작업 틀과 함께 올라가는 몸체 → 전망대 층 → 안테나 → 크레인 철거\n- 크레인은 자연스럽게: 격자 기둥과 삼각 트러스 지브, 트롤리·훅·평형추, 한 칸씩 올라가는 기둥, 타워와 잇는 연결대,\n  야적장에서 자재를 걸어 올려 선회 후 꼭대기에 내려놓는 작업 주기(선회 때 훅이 살짝 흔들림)\n- 아크샷: 전망대 높이에서 타워를 크게 돌기, 유리 정보 패널(높이 236.7m, 해발 479.7m), 노을과 조명 켜짐\n- 드론샷: 솟아오르며 숲, 유리 케이블카, 새 떼, 도시, 한강과 다리를 지나 야경 와이드 + 유리 타이틀 카드\n- 로우폴리: 각진 지형(면마다 단색), 원뿔·다면체 나무, 8각 타워, 산 아래는 회색 블록 도시, 각진 물결, 다면체 구름 (?style=smooth 로 이전 모양)\n- HUD: 단계 제목, 높이 카운터(유리 카드)\n- renderAt(t), ?t, ?ui=0, 유리 시간 바, 스와이프는 t 와 분리된 오프셋, 세로 화면 지원"
     };
 
