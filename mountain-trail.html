@@ -28,12 +28,20 @@
     .seg.on { border-color: rgba(255, 220, 200, 0.95); }
     .knob { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px #fff; pointer-events: none; }
     .time { flex: none; font: 500 13px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; min-width: 104px; text-align: right; }
+    .view-btn { position: absolute; right: 2.2%; bottom: calc(3% + 70px); display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 10px 16px 10px 12px; border-radius: 14px; color: #fff; font: 600 15px/1 Inter, "Noto Sans KR", sans-serif; cursor: pointer; background: linear-gradient(145deg, rgba(60, 40, 30, 0.42), rgba(60, 40, 30, 0.25)); }
+    .view-btn.hide { transform: translateY(8px); }
+    .view-btn.on { background: linear-gradient(145deg, rgba(210, 96, 62, 0.75), rgba(210, 96, 62, 0.5)); border-color: rgba(255, 220, 200, 0.9); }
+    .view-btn svg { width: 20px; height: 20px; flex: none; }
     @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 11px; } .bar { gap: 8px; } }
   </style>
 </head>
 <body>
   <div id="frame">
     <canvas id="stage"></canvas>
+    <button type="button" class="view-btn glass fade" id="viewBtn" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="15" r="5"/><path d="M12 3v5M9 6l3 3 3-3"/></svg>
+      <span id="viewLabel">공 시점</span>
+    </button>
     <div class="bar glass fade" id="bar">
       <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
       <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="30" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
@@ -242,6 +250,14 @@
         const hgt = 8 + r() * 30; addRock(V(p.x, hgt / 2 - 1, p.z), 2.5 + r() * 3, hgt / 2, 2.5 + r() * 3, r() * 6, Math.floor(r() * 6)); n++;
       }
     }
+    // walls rising beside the trail must not lean over it: push them sideways out of the trail corridor
+    for (let pass = 0; pass < 3; pass++) rocks.forEach((rk) => {
+      for (const q of samples) {
+        if (rk.p.y + rk.s.y < q.p.y + 0.35 || rk.p.y - rk.s.y > q.p.y + 2.5) continue; // only rocks that stand up through the trail's height
+        const dx = rk.p.x - q.p.x, dz = rk.p.z - q.p.z, d = Math.hypot(dx, dz), need = Math.max(rk.s.x, rk.s.z) * 0.95 + PATH_W * 0.6;
+        if (d < need && d > 1e-3) { rk.p.x = q.p.x + dx / d * need; rk.p.z = q.p.z + dz / d * need; }
+      }
+    });
     // keep every rock below the trail where it passes over it
     rocks.forEach((rk) => {
       for (const q of samples) {
@@ -355,7 +371,22 @@
       { name: "REST", ko: "도착", t0: Math.min(END_T + 0.5, 27.2), t1: 30, cam: (t) => { const b = ballState(t).pos, k = smooth(prog(t, END_T, 30)), o = sideAt(PATH_B, 1), a = Math.atan2(o.z, o.x) + k * 0.7, r = lerp(7, 32, k) * fitK; return { pos: V(b.x + Math.cos(a) * r, b.y + lerp(2.6, 22, k), b.z + Math.sin(a) * r), target: b.clone().lerp(V(0, 13, 0), k * 0.7) }; } },
     ];
     const BLEND = 0.55;
+    // ball view: just behind and above the ball, looking where it is going (direction smoothed so turns stay calm)
+    let view = params.get("view") === "ball" ? "ball" : "shots";
+    function ballCam(t) {
+      const b = ballState(t).pos, bs = ballState(t), d = V(0, 0, 0);
+      if (bs.phase === "drop") d.copy(PATH_A.getTangentAt(0.01)).setY(0).normalize();
+      else { for (let k = -3; k <= 3; k++) d.add(dirAt(t + k * 0.1)); d.setY(0).normalize(); }
+      if (bs.phase === "A" || bs.phase === "B") { // stand on the trail itself, a little way back, so bends never put a wall in between
+        const curve = bs.phase === "A" ? PATH_A : PATH_B, L = bs.phase === "A" ? LA : LB;
+        const back = curve.getPointAt(clamp((bs.s - 2.6) / L)), ahead = curve.getPointAt(clamp((bs.s + 3.4) / L));
+        if (bs.s < 2.6) back.addScaledVector(curve.getTangentAt(0), bs.s - 2.6);
+        return { pos: back.add(V(0, 1.25, 0)), target: ahead.add(V(0, 0.1, 0)).lerp(b, 0.25) };
+      }
+      return { pos: b.clone().addScaledVector(d, -2.4).add(V(0, bs.phase === "drop" ? 1.6 : 1.15, 0)), target: b.clone().addScaledVector(d, 3.2).add(V(0, -0.25, 0)) };
+    }
     function autoCam(t) {
+      if (view === "ball") { const S = SHOTS.find((x) => t >= x.t0 && t < x.t1) || SHOTS[SHOTS.length - 1]; return { ...ballCam(t), shot: S }; }
       const i = Math.max(0, SHOTS.findIndex((s) => t >= s.t0 && t < s.t1)), S = SHOTS[i === -1 ? SHOTS.length - 1 : i];
       const st = S.cam(t);
       if (i > 0 && t < S.t0 + BLEND) { // blend in from the previous shot
@@ -509,7 +540,17 @@
     let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
     const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob"), timeEl = document.getElementById("time");
     const playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
-    if (CAPTURE) bar.style.display = "none";
+    const viewBtn = document.getElementById("viewBtn"), viewLabel = document.getElementById("viewLabel");
+    if (CAPTURE) { bar.style.display = "none"; viewBtn.style.display = "none"; }
+    function setView(v) {
+      view = v; viewBtn.classList.toggle("on", v === "ball"); viewBtn.setAttribute("aria-pressed", String(v === "ball"));
+      viewLabel.textContent = v === "ball" ? "기본 시점" : "공 시점";
+      user.yaw = user.pitch = 0; user.zoom = 1; user.vyaw = user.vpitch = 0; // a fresh, untouched view
+      if (!playing) draw();
+    }
+    viewBtn.addEventListener("click", () => { setView(view === "ball" ? "shots" : "ball"); wake(); });
+    if (view === "ball") { viewBtn.classList.add("on"); viewBtn.setAttribute("aria-pressed", "true"); viewLabel.textContent = "기본 시점"; }
+    addEventListener("keydown", (e) => { if (e.key === "b" || e.key === "B") setView(view === "ball" ? "shots" : "ball"); });
     const SEGMENTS = SHOTS.map((s, i) => [s.ko, s.t0, s.t1]).filter(([, a, b]) => b - a > 0.2);
     document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
     const segEls = [...document.querySelectorAll(".seg")];
@@ -550,7 +591,7 @@
     });
     canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; canvas.classList.remove("drag"); });
     let idle;
-    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing && !pointers.size) bar.classList.add("hide"); }, 3000); }
+    function wake() { [bar, viewBtn].forEach((el) => el.classList.remove("hide")); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing && !pointers.size) [bar, viewBtn].forEach((el) => el.classList.add("hide")); }, 3000); }
     ["pointermove", "pointerdown", "keydown", "wheel"].forEach((ev) => addEventListener(ev, wake, { passive: true }));
 
     window.ready.then(() => {
