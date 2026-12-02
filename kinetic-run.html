@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Run Your City</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Anton&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    /* the 1920x1080 frame, letterboxed to fit any window */
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; }
+    #stage { width: 100%; height: 100%; display: block; background: #0b0b10; cursor: pointer; }
+
+    /* time bar: HTML over the canvas, never part of the rendered frame */
+    .bar {
+      position: absolute; left: 50%; bottom: 3.2%; transform: translateX(-50%);
+      width: min(86%, 1100px); box-sizing: border-box; display: flex; align-items: center; gap: 14px;
+      padding: 10px 16px 10px 10px; border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      color: #fff; user-select: none; -webkit-user-select: none; transition: opacity .35s, transform .35s;
+    }
+    .bar.hide { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+    .bar button { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; cursor: pointer; background: #ff6a2b; color: #fff; display: grid; place-items: center; box-shadow: 0 4px 16px rgba(255, 106, 43, 0.5); }
+    .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .bar button svg { width: 18px; height: 18px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg { position: relative; height: 100%; border-radius: 9px; overflow: hidden; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.16); box-sizing: border-box; font: 600 12px/32px -apple-system, system-ui, sans-serif; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.85); padding-left: 9px; white-space: nowrap; }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 106, 43, 0.6), rgba(255, 45, 149, 0.8)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 170, 140, 0.9); }
+    .knob { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); pointer-events: none; }
+    .time { flex: none; font: 500 14px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; font-variant-numeric: tabular-nums; min-width: 112px; text-align: right; }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 12px; } .bar { gap: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="bar" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="12" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
+      <div class="time" id="time">00.00 / 12.00</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      RUN YOUR CITY — 12 s kinetic typography.
+      The frame is drawn in 2D from t alone, then post-processed in WebGL
+      (motion blur, zoom blur, RGB split, bloom, flash, grain, vignette).
+        window.renderAt(t) · window.ready · ?t=3.2 hold · ?ui=0 hide the bar · ?img=URL use your own shoe image
+    */
+
+    const DURATION = 12, FPS = 60, W = 1920, H = 1080;
+    const C = { bg: "#0b0b10", orange: "#ff6a2b", pink: "#ff2d95", navy: "#2a2f6e", volt: "#b6ff2e", white: "#ffffff" };
+    const KR = '"Black Han Sans", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    const EN = 'Anton, "Bebas Neue", Impact, "Arial Narrow", sans-serif';
+    const MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
+    const params = new URLSearchParams(location.search);
+
+    // ---------- helpers ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const easeInExpo = (x) => (x <= 0 ? 0 : Math.pow(2, 10 * x - 10));
+    const easeOutBack = (x) => { const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    const bell = (t, a, b) => (t <= a || t >= b ? 0 : Math.sin(Math.PI * (t - a) / (b - a))); // 0 → 1 → 0
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+
+    // ---------- 2D frame ----------
+    const art = document.createElement("canvas"); art.width = W; art.height = H;
+    const g = art.getContext("2d");
+    function glyphs(str, font, track = 0) { // per-character advance widths
+      g.font = font;
+      const chars = [...str], ws = chars.map((ch) => g.measureText(ch).width + track);
+      return { chars, ws, total: ws.reduce((a, b) => a + b, 0) - track };
+    }
+    const grad = (x0, y0, x1, y1, stops) => { const gr = g.createLinearGradient(x0, y0, x1, y1); stops.forEach(([o, c]) => gr.addColorStop(o, c)); return gr; };
+    const HOT = () => grad(0, 0, W, 0, [[0, C.orange], [0.55, C.pink], [1, "#8a5cff"]]);
+
+    // speed lines: deterministic streaks that race across
+    const LINES = (() => { const r = seeded(9); return Array.from({ length: 70 }, () => ({ y: r() * H, len: 120 + r() * 520, sp: 0.6 + r() * 1.6, off: r(), w: 1 + r() * 3, hot: r() < 0.25 })); })();
+    function speedLines(t, amount, dir = -1) {
+      if (amount <= 0.001) return;
+      LINES.forEach((l) => {
+        const span = W + l.len * 2;
+        const x = ((l.off * span + t * 2600 * l.sp) % span) - l.len;
+        const xx = dir < 0 ? W - x : x;
+        g.globalAlpha = amount * (l.hot ? 0.8 : 0.35);
+        g.fillStyle = l.hot ? C.orange : "#fff";
+        g.fillRect(xx - (dir < 0 ? 0 : l.len), l.y, l.len, l.w);
+      });
+      g.globalAlpha = 1;
+    }
+
+    // camera shake from impacts (each decays on its own)
+    const IMPACTS = [];
+    function shakeAt(t) {
+      let x = 0, y = 0;
+      IMPACTS.forEach(([ti, s], i) => { if (t < ti) return; const d = Math.exp(-(t - ti) * 16) * s; x += Math.sin((t - ti) * 95 + i) * d; y += Math.cos((t - ti) * 83 + i * 2) * d; });
+      return [x, y];
+    }
+
+    // ===== BEAT 1 · 도시를 깨워라. (0.3–2.45) — characters slam in from huge, then the line whips away =====
+    const B1 = "도시를 깨워라.", B1F = `400 230px ${KR}`;
+    B1.split("").forEach((ch, i) => { if (ch !== " ") IMPACTS.push([0.5 + i * 0.075 + 0.2, i === 0 ? 14 : 7]); });
+    function beat1(t) {
+      if (t < 0.3 || t > 2.5) return;
+      const L = glyphs(B1, B1F, 6);
+      const exit = easeInExpo(prog(t, 2.05, 2.42));
+      g.save();
+      g.translate(W / 2 - exit * 2600, 600);
+      g.scale(1 + exit * 2.2, 1 - exit * 0.35);
+      g.font = B1F; g.textBaseline = "alphabetic";
+      let x = -L.total / 2;
+      L.chars.forEach((ch, i) => {
+        const t0 = 0.5 + i * 0.075, k = prog(t, t0, t0 + 0.2), e = easeOutExpo(k);
+        if (k > 0 && ch !== " ") {
+          const s = lerp(5, 1, e), cx = x + L.ws[i] / 2;
+          // ghost trail of the slam
+          for (let gh = 3; gh >= 1; gh--) {
+            const gs = lerp(s, s * (1 + gh * 0.35), 1 - e);
+            g.save(); g.translate(cx, -80); g.scale(gs, gs); g.globalAlpha = (1 - e) * 0.18 * k;
+            g.fillStyle = C.orange; g.fillText(ch, -L.ws[i] / 2, 80); g.restore();
+          }
+          g.save(); g.translate(cx, -80); g.scale(s, s); g.globalAlpha = Math.min(1, k * 3);
+          g.fillStyle = i >= 4 ? C.orange : C.white; // 깨워라 in orange
+          g.fillText(ch, -L.ws[i] / 2, 80); g.restore();
+        }
+        x += L.ws[i];
+      });
+      // underline that shoots out after the last hit
+      const u = easeOutExpo(prog(t, 1.15, 1.55));
+      g.fillStyle = C.volt; g.fillRect(-L.total / 2, 40, L.total * u, 12);
+      g.restore();
+    }
+
+    // ===== BEAT 2 · 거리 위에 리듬을 새겨라. (2.35–4.6) — a street rushing at you, words drop on the beat =====
+    const B2 = ["거리", "위에", "리듬을", "새겨라."], B2F = `400 156px ${KR}`, BEATS = [2.5, 2.8, 3.1, 3.4];
+    BEATS.forEach((b) => IMPACTS.push([b + 0.16, 9]));
+    function street(t, a) {
+      if (a <= 0) return;
+      const vx = 960, vy = 420;
+      g.save(); g.globalAlpha = a;
+      // road surface
+      g.fillStyle = grad(0, vy, 0, H, [[0, "rgba(30,32,60,0)"], [1, "rgba(30,32,60,0.9)"]]);
+      g.beginPath(); g.moveTo(vx - 20, vy); g.lineTo(vx + 20, vy); g.lineTo(1820, H); g.lineTo(100, H); g.closePath(); g.fill();
+      g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = 4;
+      g.beginPath(); g.moveTo(vx - 20, vy); g.lineTo(100, H); g.moveTo(vx + 20, vy); g.lineTo(1820, H); g.stroke();
+      // lane dashes rushing toward the viewer, faster on each beat
+      let travel = t * 0.9; BEATS.forEach((b) => (travel += easeOutExpo(prog(t, b, b + 0.25)) * 0.35));
+      for (let k = 0; k < 9; k++) {
+        const s0 = ((k / 9 + travel) % 1), s1 = s0 + 0.045;
+        const y0 = vy + (H - vy) * s0 * s0, y1 = vy + (H - vy) * Math.min(1, s1 * s1);
+        const w0 = 3 + 40 * s0 * s0, w1 = 3 + 40 * s1 * s1;
+        g.fillStyle = k % 3 === 0 ? C.orange : "rgba(255,255,255,0.85)";
+        g.beginPath(); g.moveTo(vx - w0 / 2, y0); g.lineTo(vx + w0 / 2, y0); g.lineTo(vx + w1 / 2, y1); g.lineTo(vx - w1 / 2, y1); g.fill();
+      }
+      g.restore();
+    }
+    function beat2(t) {
+      if (t < 2.3 || t > 4.65) return;
+      const a = prog(t, 2.3, 2.5) * (1 - prog(t, 4.35, 4.6));
+      street(t, a);
+      const exit = easeInExpo(prog(t, 4.25, 4.6));
+      g.save();
+      g.translate(W / 2 + exit * 2600, 360);
+      g.transform(1, 0, -0.18, 1, 0, 0); // italic lean
+      g.font = B2F; g.textBaseline = "alphabetic";
+      const widths = B2.map((w) => g.measureText(w).width), gap = 44;
+      const total = widths.reduce((s, w) => s + w, 0) + gap * (B2.length - 1);
+      let x = -total / 2;
+      B2.forEach((word, i) => {
+        const b = BEATS[i], k = prog(t, b - 0.05, b + 0.2);
+        if (k > 0) {
+          const e = easeOutBack(k), y = lerp(-520, 0, Math.min(1, e)) + (e > 1 ? (e - 1) * -60 : 0);
+          const squash = 1 + Math.exp(-(t - b - 0.16) * 14) * (t > b + 0.16 ? 0.22 : 0); // squash on landing
+          const pulse = i === 2 ? 1 + 0.08 * Math.max(0, Math.sin((t - 3.1) * Math.PI * 6.6)) * (t > 3.25 ? 1 : 0) : 1;
+          g.save(); g.translate(x + widths[i] / 2, y); g.scale(pulse / Math.sqrt(squash), pulse * (2 - squash));
+          if (i === 2) { g.fillStyle = C.orange; } else g.fillStyle = C.white;
+          g.fillText(word, -widths[i] / 2, 0);
+          g.restore();
+        }
+        x += widths[i] + gap;
+      });
+      g.restore();
+    }
+
+    // ===== BEAT 3 · 너의 속도로. (4.5–5.95) — letters rush in from the right, then the camera flies through =====
+    const B3 = "너의 속도로.", B3F = `400 300px ${KR}`;
+    function beat3(t) {
+      if (t < 4.45 || t > 6.0) return;
+      speedLines(t, prog(t, 4.45, 4.6) * (1 - prog(t, 5.7, 5.95)), -1);
+      const L = glyphs(B3, B3F, 4);
+      const fly = easeInExpo(prog(t, 5.55, 5.95));
+      g.save();
+      g.translate(W / 2, 600);
+      g.scale(1 + fly * 7, 1 + fly * 7);
+      g.globalAlpha = 1 - prog(t, 5.8, 5.95);
+      g.transform(1, 0, -0.22, 1, 0, 0);
+      g.font = B3F;
+      const fill = grad(-L.total / 2, 0, L.total / 2, 0, [[0, C.orange], [0.6, C.pink], [1, "#8a5cff"]]);
+      let x = -L.total / 2;
+      L.chars.forEach((ch, i) => {
+        const t0 = 4.55 + i * 0.05, k = easeOutExpo(prog(t, t0, t0 + 0.32));
+        if (k > 0) {
+          const dx = (1 - k) * 2300, stretch = 1 + (1 - k) * 2.5;
+          g.save(); g.translate(x + dx, 0); g.scale(stretch, 1 / Math.sqrt(stretch));
+          g.fillStyle = fill; g.fillText(ch, 0, 0);
+          g.restore();
+        }
+        x += L.ws[i];
+      });
+      g.restore();
+    }
+
+    // ===== BEAT 4 · 너의 방식으로. (5.85–7.3) — characters flip in, each its own colour, then the line is sliced apart =====
+    const B4 = "너의 방식으로.", B4F = `400 236px ${KR}`, B4C = [C.white, C.volt, C.white, C.pink, C.orange, C.white, C.pink, C.volt];
+    B4.split("").forEach((ch, i) => { if (ch !== " ") IMPACTS.push([5.95 + i * 0.06 + 0.22, 4]); });
+    function beat4(t) {
+      if (t < 5.85 || t > 7.35) return;
+      const L = glyphs(B4, B4F, 6);
+      const cut = easeInExpo(prog(t, 6.95, 7.3));
+      for (const half of [0, 1]) { // top half slides left, bottom half right
+        g.save();
+        g.beginPath(); g.rect(0, half ? 540 : 0, W, 540); g.clip();
+        g.translate(W / 2 + (half ? 1 : -1) * cut * 2400, 620);
+        g.font = B4F;
+        let x = -L.total / 2;
+        L.chars.forEach((ch, i) => {
+          const t0 = 5.95 + i * 0.06, k = prog(t, t0, t0 + 0.32);
+          if (k > 0 && ch !== " ") {
+            const e = easeOutBack(k), flip = Math.cos((1 - Math.min(1, e)) * Math.PI * 0.5);
+            const rot = (1 - Math.min(1, e)) * (i % 2 ? 0.6 : -0.6);
+            g.save(); g.translate(x + L.ws[i] / 2, -80); g.rotate(rot); g.scale(Math.max(0.6, e), Math.max(0.02, flip) * e);
+            g.fillStyle = B4C[i % B4C.length]; g.fillText(ch, -L.ws[i] / 2, 80);
+            g.restore();
+          }
+          x += L.ws[i];
+        });
+        g.restore();
+      }
+      // the slice line
+      if (cut > 0) { g.fillStyle = C.volt; g.globalAlpha = 1 - cut; g.fillRect(0, 538, W, 4); g.globalAlpha = 1; }
+    }
+
+    // ===== BEAT 5 · RUN YOUR CITY. (7.2–12) — marquee rows, the shoe swooshes in, the headline stamps down =====
+    const MARQ = "RUN YOUR CITY • ";
+    let shoe = null; // canvas or image
+    function marquee(t, a) {
+      if (a <= 0) return;
+      g.save(); g.globalAlpha = a;
+      g.font = `400 200px ${EN}`; g.textBaseline = "alphabetic";
+      const unit = g.measureText(MARQ).width;
+      for (let r = 0; r < 6; r++) {
+        const dir = r % 2 ? 1 : -1, y = 150 + r * 190;
+        // fast at first, easing to a cruise
+        const travel = (1 - Math.exp(-(t - 7.2) * 2.2)) * 1400 + (t - 7.2) * 140;
+        const off = ((dir * travel + r * 377) % unit + unit) % unit;
+        g.lineWidth = 2.5; g.strokeStyle = r === 2 ? "rgba(255,106,43,0.55)" : "rgba(255,255,255,0.16)";
+        for (let x = -unit + off - unit; x < W + unit; x += unit) g.strokeText(MARQ, x, y);
+      }
+      g.restore();
+    }
+    function drawShoe(t) {
+      const k = easeOutExpo(prog(t, 7.4, 8.15));
+      if (k <= 0) return;
+      const x = lerp(2600, 1290, k), y = 420 + Math.sin(t * 2.2) * 10 * k;
+      const rot = lerp(-0.25, -0.07, k) + Math.sin(t * 1.6) * 0.012;
+      // warm glow behind
+      const glow = g.createRadialGradient(x, y + 40, 0, x, y + 40, 620);
+      glow.addColorStop(0, `rgba(255,90,60,${0.55 * k})`); glow.addColorStop(0.5, `rgba(255,45,149,${0.22 * k})`); glow.addColorStop(1, "rgba(255,45,149,0)");
+      g.fillStyle = glow; g.fillRect(x - 700, y - 660, 1400, 1400);
+      g.save(); g.translate(x, y); g.rotate(rot);
+      const w = 1180, h = (shoe.height / shoe.width) * w;
+      g.drawImage(shoe, -w / 2, -h / 2, w, h);
+      g.restore();
+    }
+    const HEAD = [["RUN YOUR", 120, 760], ["CITY.", 120, 990]], HEADF = `400 250px ${EN}`;
+    IMPACTS.push([8.55 + 0.18, 12]);
+    function headline(t) {
+      if (t < 8.4) return;
+      g.save(); g.font = HEADF; g.textBaseline = "alphabetic";
+      let n = 0;
+      HEAD.forEach(([line, x0, y], li) => {
+        const L = glyphs(line, HEADF, 4);
+        let x = x0;
+        L.chars.forEach((ch, i) => {
+          const t0 = 8.45 + n * 0.045, k = prog(t, t0, t0 + 0.2); n++;
+          if (k > 0 && ch !== " ") {
+            const s = lerp(2.6, 1, easeOutExpo(k));
+            g.save(); g.translate(x + L.ws[i] / 2, y - 100); g.scale(s, s); g.globalAlpha = Math.min(1, k * 2.5);
+            g.fillStyle = li === 1 ? grad(-200, 0, 600, 0, [[0, C.orange], [0.5, C.pink], [1, "#8a5cff"]]) : C.white;
+            g.fillText(ch, -L.ws[i] / 2, 100);
+            g.restore();
+          }
+          x += L.ws[i];
+        });
+      });
+      // volt bar sweeps under CITY.
+      const u = easeOutExpo(prog(t, 9.15, 9.6));
+      g.fillStyle = C.volt; g.fillRect(124, 1010, 560 * u, 14);
+      g.restore();
+      // glitch slices at two moments
+      for (const gt of [9.8, 10.9]) {
+        const gk = bell(t, gt, gt + 0.12);
+        if (gk > 0) {
+          const r = seeded(Math.floor(gt * 100));
+          for (let s = 0; s < 7; s++) {
+            const y = 560 + r() * 470, hgt = 10 + r() * 50, dx = (r() - 0.5) * 120 * gk;
+            g.drawImage(art, 0, y, 1000, hgt, dx, y, 1000, hgt);
+          }
+        }
+      }
+    }
+    function beat5(t) {
+      if (t < 7.15) return;
+      marquee(t, prog(t, 7.2, 7.6));
+      speedLines(t, bell(t, 7.3, 8.3) * 0.9, -1);
+      drawShoe(t);
+      headline(t);
+    }
+
+    // small running HUD, ticking with t
+    function hud(t) {
+      g.save(); g.font = `500 24px ${MONO}`; g.textBaseline = "alphabetic";
+      g.fillStyle = "rgba(255,255,255,0.75)";
+      const km = (t * 0.31).toFixed(2), pace = 192 - Math.round(Math.sin(t * 0.8) * 6);
+      g.fillText(`RUN / ${String(Math.min(5, 1 + Math.floor(t / 2.4))).padStart(2, "0")}`, 72, 92);
+      g.textAlign = "right";
+      g.fillText(`${km} KM`, W - 72, 92);
+      g.fillStyle = C.orange; g.fillText(`PACE ${Math.floor(pace / 60)}'${String(pace % 60).padStart(2, "0")}"`, W - 72, 128);
+      g.restore();
+      // corner ticks
+      g.fillStyle = "rgba(255,255,255,0.5)";
+      [[48, 48, 1, 1], [W - 48, 48, -1, 1], [48, H - 48, 1, -1], [W - 48, H - 48, -1, -1]].forEach(([x, y, sx, sy]) => { g.fillRect(x, y, 34 * sx, 3 * sy); g.fillRect(x, y, 3 * sx, 34 * sy); });
+    }
+
+    function drawFrame(t) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalAlpha = 1;
+      g.fillStyle = grad(0, 0, 0, H, [[0, "#121224"], [1, "#07070b"]]); g.fillRect(0, 0, W, H);
+      const [sx, sy] = shakeAt(t);
+      g.save(); g.translate(sx, sy);
+      beat1(t); beat2(t); beat3(t); beat4(t); beat5(t);
+      g.restore();
+      hud(t);
+    }
+
+    // stylised running shoe (no brand marks), drawn once into its own canvas
+    function makeShoe() {
+      const c = document.createElement("canvas"); c.width = 1000; c.height = 500;
+      const s = c.getContext("2d");
+      // sole: thick stack, toe low, heel high
+      const sole = new Path2D("M60 330 C40 345 45 392 92 404 C180 425 420 420 600 410 C760 402 880 398 935 386 C965 378 975 340 960 300 C952 272 930 262 905 262 C760 272 600 296 420 310 C300 318 180 322 60 330 Z");
+      const sg = s.createLinearGradient(40, 0, 975, 0);
+      sg.addColorStop(0, C.volt); sg.addColorStop(0.08, "#ff9a3c"); sg.addColorStop(0.28, C.orange); sg.addColorStop(0.42, C.pink); sg.addColorStop(0.6, C.navy); sg.addColorStop(1, "#15162e");
+      s.fillStyle = sg; s.fill(sole);
+      const shade = s.createLinearGradient(0, 260, 0, 420); shade.addColorStop(0, "rgba(255,255,255,0.18)"); shade.addColorStop(0.5, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,0.35)");
+      s.fillStyle = shade; s.fill(sole);
+      // air pod window
+      const pod = new Path2D(); pod.roundRect(330, 338, 190, 52, 26);
+      const pg = s.createLinearGradient(330, 0, 520, 0); pg.addColorStop(0, "#ff5fb8"); pg.addColorStop(1, "#ff2d95");
+      s.fillStyle = pg; s.fill(pod); s.strokeStyle = "rgba(255,255,255,0.6)"; s.lineWidth = 3; s.stroke(pod);
+      s.fillStyle = "rgba(255,255,255,0.45)"; s.fillRect(350, 346, 150, 6);
+      // upper
+      const upper = new Path2D("M62 332 C90 290 170 252 260 234 C340 216 420 172 500 136 C540 118 572 100 604 98 C640 98 662 138 720 150 C796 162 858 124 900 74 C915 60 940 66 938 96 C934 170 928 230 905 262 C760 272 600 296 420 310 C300 318 180 322 62 332 Z");
+      const ug = s.createLinearGradient(60, 0, 930, 0);
+      ug.addColorStop(0, "#ff8a4a"); ug.addColorStop(0.32, C.orange); ug.addColorStop(0.5, "#3a1a14"); ug.addColorStop(0.62, "#141416"); ug.addColorStop(1, "#0c0c0e");
+      s.fillStyle = ug; s.fill(upper);
+      // knit texture
+      s.save(); s.clip(upper);
+      s.strokeStyle = "rgba(0,0,0,0.22)"; s.lineWidth = 2;
+      for (let x = -200; x < 1100; x += 12) { s.beginPath(); s.moveTo(x, 60); s.lineTo(x + 140, 340); s.stroke(); }
+      s.strokeStyle = "rgba(255,255,255,0.06)";
+      for (let y = 80; y < 340; y += 9) { s.beginPath(); s.moveTo(0, y); s.lineTo(1000, y + 20); s.stroke(); }
+      // dark knit collar along the top
+      const collar = s.createLinearGradient(0, 80, 0, 260); collar.addColorStop(0, "rgba(10,10,12,0.95)"); collar.addColorStop(0.55, "rgba(10,10,12,0.65)"); collar.addColorStop(1, "rgba(10,10,12,0)");
+      s.fillStyle = collar; s.fillRect(520, 60, 460, 220);
+      // soft toe highlight
+      const toe = s.createRadialGradient(180, 270, 0, 180, 270, 160); toe.addColorStop(0, "rgba(255,210,170,0.35)"); toe.addColorStop(1, "rgba(255,210,170,0)");
+      s.fillStyle = toe; s.fillRect(20, 120, 360, 260);
+      s.restore();
+      // ankle opening lining
+      s.strokeStyle = "rgba(255,45,149,0.55)"; s.lineWidth = 5; s.beginPath(); s.moveTo(606, 102); s.bezierCurveTo(642, 104, 664, 142, 720, 152); s.bezierCurveTo(796, 164, 858, 126, 900, 78); s.stroke();
+      // laces
+      s.strokeStyle = "#0a0a0c"; s.lineWidth = 7; s.lineCap = "round";
+      [[392, 186, 440, 238], [438, 164, 488, 214], [484, 144, 534, 192], [528, 124, 580, 170]].forEach(([a, b, c2, d]) => { s.beginPath(); s.moveTo(a, b); s.lineTo(c2, d); s.stroke(); });
+      // heel tab and a volt accent
+      s.strokeStyle = C.pink; s.lineWidth = 7; s.beginPath(); s.moveTo(905, 72); s.quadraticCurveTo(935, 40, 940, 120); s.lineTo(935, 230); s.stroke();
+      s.fillStyle = C.volt; s.fillRect(592, 92, 24, 7);
+      // rim light along the sole top
+      s.strokeStyle = "rgba(255,255,255,0.35)"; s.lineWidth = 2;
+      s.beginPath(); s.moveTo(62, 330); s.bezierCurveTo(300, 318, 600, 296, 905, 262); s.stroke();
+      return c;
+    }
+
+    // ---------- WebGL post ----------
+    const canvas = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+    const artTex = new THREE.CanvasTexture(art); artTex.minFilter = THREE.LinearFilter; artTex.generateMipmaps = false;
+    const levels = [2, 4, 8].map((d) => ({ a: new THREE.WebGLRenderTarget(W / d, H / d, { type: THREE.HalfFloatType }), b: new THREE.WebGLRenderTarget(W / d, H / d, { type: THREE.HalfFloatType }) }));
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    const quadScene = new THREE.Scene(); quadScene.add(quad);
+    const vs = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const toLinear = `vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }`;
+    const brightMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: artTex } }, vertexShader: vs,
+      fragmentShader: toLinear + `uniform sampler2D tSrc; varying vec2 vUv; void main(){ vec3 c = lin(texture2D(tSrc, vUv).rgb); float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(0.55, 0.95, l), 1.0); }` });
+    const blurMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+          c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+          c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703;
+          gl_FragColor = vec4(c, 1.0); }` });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: artTex }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null },
+        uVel: { value: new THREE.Vector2() }, uZoom: { value: 0 }, uCA: { value: 0 }, uFlash: { value: 0 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(W, H) } },
+      vertexShader: vs,
+      fragmentShader: toLinear + `uniform sampler2D tSrc, tB0, tB1, tB2; uniform vec2 uVel, uRes; uniform float uZoom, uCA, uFlash, uSeed; varying vec2 vUv;
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        // directional + zoom blur, with a red/blue split along the motion
+        vec3 smear(vec2 uv){
+          vec3 acc = vec3(0.0);
+          for (int i = 0; i < 14; i++) {
+            float f = float(i) / 13.0 - 0.5;
+            vec2 o = uVel * f + (uv - 0.5) * uZoom * f;
+            vec2 ca = (uVel * 0.35 + (uv - 0.5) * 0.01) * uCA;
+            acc += vec3(texture2D(tSrc, uv + o + ca).r, texture2D(tSrc, uv + o).g, texture2D(tSrc, uv + o - ca).b);
+          }
+          return lin(acc / 14.0);
+        }
+        void main(){
+          vec3 c = smear(vUv);
+          c += (texture2D(tB0, vUv).rgb * 0.5 + texture2D(tB1, vUv).rgb * 0.4 + texture2D(tB2, vUv).rgb * 0.35) * 0.9; // bloom
+          c = c / (1.0 + c * 0.25);                                     // gentle shoulder
+          c = mix(c, vec3(1.0, 0.95, 0.9), uFlash);                     // flash
+          c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+          vec2 d = vUv - 0.5;
+          c *= mix(1.0, smoothstep(0.9, 0.2, length(d) * 1.2), 0.45);  // vignette
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.06;                  // grain
+          c *= 0.96 + 0.04 * sin(vUv.y * uRes.y * 1.6);                   // faint scanlines
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); };
+
+    // motion, zoom, split and flash all come from t
+    function postAt(t) {
+      let vx = 0, vy = 0, zoom = 0, ca = 0, flash = 0;
+      vx += -0.07 * bell(t, 2.05, 2.45);        // beat 1 whips left
+      vx += 0.06 * bell(t, 4.25, 4.6);          // beat 2 whips right
+      vx += -0.05 * bell(t, 4.5, 4.95);         // beat 3 rushes in
+      zoom += 0.28 * bell(t, 5.55, 5.98);       // fly through
+      vx += 0.035 * bell(t, 6.95, 7.3);         // beat 4 slice
+      vx += -0.065 * bell(t, 7.35, 8.1);        // the shoe swooshes in
+      zoom += 0.22 * bell(t, 11.45, 12.0);      // end punch
+      BEATS.forEach((b) => (vy += 0.012 * bell(t, b, b + 0.18)));
+      ca = 0.6 + Math.hypot(vx, vy) * 40 + zoom * 8;
+      IMPACTS.forEach(([ti, s]) => { if (t >= ti) ca += Math.exp(-(t - ti) * 18) * s * 0.12; });
+      flash += 0.35 * Math.exp(-Math.max(0, t - 0.25) * 10) * (t >= 0.25 ? 1 : 0);
+      flash += 0.3 * bell(t, 8.7, 8.95);
+      flash += bell(t, 11.7, 12.0) * 0.9;
+      return { vx, vy, zoom, ca, flash };
+    }
+
+    function renderAt(tIn) {
+      const t = clamp(tIn, 0, DURATION);
+      drawFrame(t);
+      artTex.needsUpdate = true;
+      const p = postAt(t);
+      pass(brightMat, levels[0].a);
+      levels.forEach((L, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = levels[i - 1].a.texture; pass(copyMat, L.a); }
+        blurMat.uniforms.tSrc.value = L.a.texture; blurMat.uniforms.uDir.value.set(1 / L.a.width, 0); pass(blurMat, L.b);
+        blurMat.uniforms.tSrc.value = L.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / L.a.height); pass(blurMat, L.a);
+      });
+      const u = finalMat.uniforms;
+      u.tB0.value = levels[0].a.texture; u.tB1.value = levels[1].a.texture; u.tB2.value = levels[2].a.texture;
+      u.uVel.value.set(p.vx, p.vy); u.uZoom.value = p.zoom; u.uCA.value = p.ca * 0.004; u.uFlash.value = clamp(p.flash);
+      u.uSeed.value = (Math.round(t * FPS) * 7.13) % 1000;
+      pass(finalMat, null);
+    }
+
+    // ---------- start ----------
+    window.renderAt = renderAt; window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try {
+        await Promise.race([
+          Promise.all([document.fonts.load(`400 200px "Black Han Sans"`, "도시를깨워라"), document.fonts.load(`400 200px Anton`, "RUN"), document.fonts.load(`500 24px "JetBrains Mono"`)]),
+          new Promise((r) => setTimeout(r, 3500)),
+        ]);
+      } catch (e) { /* fall back to system fonts */ }
+      shoe = makeShoe();
+      if (params.get("img")) { // your own shoe image, if given
+        try {
+          const im = new Image(); im.crossOrigin = "anonymous"; im.src = params.get("img");
+          await im.decode(); shoe = im;
+        } catch (e) { /* keep the drawn shoe */ }
+      }
+      for (const wt of [1, 3, 5, 6.5, 9, 0]) renderAt(wt); // warm-up so the first real frame matches every later one
+    })();
+
+    // ---------- playback and the time bar ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob");
+    const timeEl = document.getElementById("time"), playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
+    if (params.get("ui") === "0") bar.style.display = "none";
+    const SEGMENTS = [["도시를 깨워라", 0, 2.4], ["리듬", 2.4, 4.5], ["속도", 4.5, 5.9], ["방식", 5.9, 7.25], ["RUN YOUR CITY", 7.25, 12]];
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`;
+      track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => { segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`; segEls[i].classList.toggle("on", t >= a && t < b); });
+      const r = track.getBoundingClientRect(), idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - 3 * (SEGMENTS.length - 1)) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) {
+      playing = v;
+      playBtn.setAttribute("aria-label", v ? "Pause" : "Play");
+      playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      wake();
+    }
+    function seek(t) { clockT = clamp(t, 0, DURATION); renderAt(clockT); updateBar(clockT); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
+    track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub); track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / FPS)); }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / FPS)); }
+    });
+    playBtn.addEventListener("click", () => setPlaying(!playing));
+    canvas.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (ev) => {
+      if (ev.target === track) return;
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); }
+      if (ev.code === "ArrowRight") { setPlaying(false); seek(clockT + 1 / FPS); }
+      if (ev.code === "ArrowLeft") { setPlaying(false); seek(clockT - 1 / FPS); }
+    });
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing) bar.classList.add("hide"); }, 2500); }
+    addEventListener("pointermove", wake); addEventListener("pointerdown", wake);
+
+    window.ready.then(() => {
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); return; }
+      wake();
+      const tick = (now) => {
+        if (last !== null && playing) clockT = (clockT + (now - last) / 1000) % DURATION;
+        last = now;
+        if (playing) { renderAt(clockT); updateBar(clockT); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
