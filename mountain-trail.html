@@ -138,7 +138,7 @@
       const near = (p) => { let best = 0, bd = 1e9; for (let i = 0; i <= 400; i++) { const d = PATH_A.getPointAt(i / 400).distanceTo(p); if (d < bd) { bd = d; best = i / 400; } } return best * LA; };
       return { s0: near(V(-8.2, 22.6, 5.0)) + 0.6, s1: near(V(-14.2, 21.4, -6.8)) - 1.2 };
     })();
-    const PATH_W = 1.5, R_BALL = 0.36;
+    const PATH_W = 2.1, R_BALL = 0.36;
     // outward side of the trail (away from the mountain's middle)
     const sideAt = (curve, u) => { const tg = curve.getTangentAt(u), side = new THREE.Vector3().crossVectors(tg, UP).normalize(); const p = curve.getPointAt(u); if (side.dot(V(p.x, 0, p.z)) < 0) side.negate(); return side; };
 
@@ -377,9 +377,10 @@
     const BLEND = 0.55;
     // ball view: just behind and above the ball, looking where it is going (direction smoothed so turns stay calm)
     let view = params.get("view") === "ball" ? "ball" : "shots";
-    function ballCam(t) {
-      const b = ballState(t).pos, bs = ballState(t), d = V(0, 0, 0);
-      if (bs.phase === "drop") d.copy(PATH_A.getTangentAt(0.01)).setY(0).normalize();
+    function ballCam(t, live = null) {
+      const bs = live || ballState(t), b = bs.pos.clone(), d = V(0, 0, 0);
+      if (live) d.copy(live.tg).setY(0).normalize();
+      else if (bs.phase === "drop") d.copy(PATH_A.getTangentAt(0.01)).setY(0).normalize();
       else { for (let k = -3; k <= 3; k++) d.add(dirAt(t + k * 0.1)); d.setY(0).normalize(); }
       if (bs.phase === "A" || bs.phase === "B") { // stand on the trail itself, a little way back, so bends never put a wall in between
         const curve = bs.phase === "A" ? PATH_A : PATH_B, L = bs.phase === "A" ? LA : LB;
@@ -389,7 +390,8 @@
       }
       return { pos: b.clone().addScaledVector(d, -2.4).add(V(0, bs.phase === "drop" ? 1.6 : 1.15, 0)), target: b.clone().addScaledVector(d, 3.2).add(V(0, -0.25, 0)) };
     }
-    function autoCam(t) {
+    function autoCam(t, live = null) {
+      if (live) return { ...ballCam(t, live), shot: PLAY_SHOT };
       if (view === "ball") { const S = SHOTS.find((x) => t >= x.t0 && t < x.t1) || SHOTS[SHOTS.length - 1]; return { ...ballCam(t), shot: S }; }
       const i = Math.max(0, SHOTS.findIndex((s) => t >= s.t0 && t < s.t1)), S = SHOTS[i === -1 ? SHOTS.length - 1 : i];
       const st = S.cam(t);
@@ -404,7 +406,22 @@
     const user = { yaw: 0, pitch: 0, zoom: 1, vyaw: 0, vpitch: 0, returning: false, lane: 0, laneV: 0, tiltZ: 0 };
     // keyboard steering: ← / → (or A / D) move the ball across the trail; the roll along it still follows t
     const LANE = PATH_W / 2 - R_BALL - 0.06;
-    const steerKeys = { left: false, right: false };
+    const keys = { left: false, right: false, up: false, down: false };
+    // play mode: arrow keys take the ball over. It rolls on the trail by slope and gravity; ← → steer across it,
+    // ↑ pushes, ↓ brakes. The ledge is a short hop onto the lower trail. Play is never part of renderAt(t) frames.
+    const JUMP_LEN = 4, TOTAL = LA + JUMP_LEN + LB;
+    const PLAY_SHOT = { name: "PLAY", ko: "조종", t0: -1e9, t1: 1e9 };
+    const play = { on: false, D: 0, v: 0, q: new THREE.Quaternion(), prevView: "shots" };
+    function playState() {
+      const D = play.D, st = { q: play.q, v: play.v };
+      if (D <= LA) { const u = clamp(D / LA); st.phase = "A"; st.s = D; st.pos = PATH_A.getPointAt(u).add(V(0, R_BALL - bridgeDip(D, D, true), 0)); st.tg = PATH_A.getTangentAt(u); }
+      else if (D >= LA + JUMP_LEN) { const s2 = D - LA - JUMP_LEN, u = clamp(s2 / LB); st.phase = "B"; st.s = s2; st.pos = PATH_B.getPointAt(u).add(V(0, R_BALL, 0)); st.tg = PATH_B.getTangentAt(u); }
+      else { const k = (D - LA) / JUMP_LEN, p0 = PATH_A.getPointAt(1).add(V(0, R_BALL, 0)), p1 = PATH_B.getPointAt(0).add(V(0, R_BALL, 0));
+        st.phase = "jump"; st.s = 0; st.pos = p0.clone().lerp(p1, k); st.pos.y = lerp(p0.y, p1.y, k * k) + Math.sin(Math.PI * k) * 0.9; st.tg = p1.clone().sub(p0).normalize(); }
+      st.laneVec = new THREE.Vector3().crossVectors(V(st.tg.x, 0, st.tg.z).normalize(), UP).normalize().multiplyScalar(user.lane);
+      if (st.phase !== "jump") st.pos.add(st.laneVec);
+      return st;
+    }
     const NO_USER = { yaw: 0, pitch: 0, zoom: 1 };
     function placeCamera(c, u) {
       const sph = new THREE.Spherical().setFromVector3(c.pos.clone().sub(c.target));
@@ -420,7 +437,7 @@
       const sh = hg.createLinearGradient(0, y, 0, y + h); sh.addColorStop(0, "rgba(255,255,255,0.28)"); sh.addColorStop(0.5, "rgba(255,255,255,0.03)"); hg.fillStyle = sh; hg.fill();
       hg.lineWidth = 2.5; hg.strokeStyle = "rgba(255,255,255,0.75)"; hg.stroke();
     }
-    function drawHud(t, shot, bs) {
+    function drawHud(t, shot, bs, playing = false) {
       hg.clearRect(0, 0, W, H);
       const pad = portrait ? 64 : 100;
       const scrim = hg.createRadialGradient(pad + 150, portrait ? 280 : 250, 0, pad + 150, portrait ? 280 : 250, portrait ? 520 : 600);
@@ -431,21 +448,21 @@
       hg.letterSpacing = "-2px"; hg.font = `900 ${portrait ? 100 : 116}px ${SANS}`; hg.fillStyle = "#fff"; hg.fillText(shot.ko, pad - 4, portrait ? 330 : 316);
       hg.restore();
       // speed and distance card
-      const ck = prog(t, 3.2, 3.8) * (1 - prog(t, 28.4, 29));
+      const ck = playing ? 1 : prog(t, 3.2, 3.8) * (1 - prog(t, 28.4, 29));
       if (ck > 0) {
         const w = portrait ? 380 : 420, x = W - pad - w, y = portrait ? 150 : 120;
-        const dist = bs.phase === "drop" ? 0 : bs.phase === "A" ? bs.s : bs.phase === "jump" ? LA : LA + bs.s;
+        const dist = playing ? Math.min(LA + LB, play.D > LA + JUMP_LEN ? play.D - JUMP_LEN : Math.min(play.D, LA)) : bs.phase === "drop" ? 0 : bs.phase === "A" ? bs.s : bs.phase === "jump" ? LA : LA + bs.s;
         hg.save(); hg.globalAlpha = ck; glassRect(x, y, w, 170, 28);
         hg.font = `600 22px Inter, sans-serif`; hg.letterSpacing = "6px"; hg.fillStyle = "rgba(255,255,255,0.9)"; hg.fillText("SPEED", x + 28, y + 44); hg.fillText("TRAIL", x + w / 2 + 14, y + 44);
         hg.letterSpacing = "-1px"; hg.font = `800 56px Inter, sans-serif`; hg.fillStyle = "#fff";
-        hg.fillText(`${(bs.phase === "jump" ? 18 : bs.v * 3.6).toFixed(0)}`, x + 26, y + 108); hg.fillText(`${Math.round(dist)}`, x + w / 2 + 12, y + 108);
+        hg.fillText(`${(bs.phase === "jump" && !playing ? 18 : Math.abs(bs.v) * 3.6).toFixed(0)}`, x + 26, y + 108); hg.fillText(`${Math.round(dist)}`, x + w / 2 + 12, y + 108);
         hg.font = `600 22px Inter, sans-serif`; hg.fillStyle = "rgba(255,255,255,0.85)"; hg.fillText("km/h", x + 28, y + 142); hg.fillText("m", x + w / 2 + 14, y + 142);
         hg.beginPath(); hg.roundRect(x + 26, y + 154, w - 52, 6, 3); hg.fillStyle = "rgba(255,255,255,0.25)"; hg.fill();
         hg.beginPath(); hg.roundRect(x + 26, y + 154, (w - 52) * clamp(dist / (LA + LB)), 6, 3); hg.fillStyle = ACCENT; hg.fill();
         hg.restore();
       }
       // final card
-      const fk = easeOutExpo(prog(t, Math.min(END_T + 1.5, 27.6), Math.min(END_T + 2.5, 28.6)));
+      const fk = playing ? 0 : easeOutExpo(prog(t, Math.min(END_T + 1.5, 27.6), Math.min(END_T + 2.5, 28.6)));
       if (fk > 0) {
         const w = portrait ? 860 : 900, h = 230, x = (W - w) / 2, y = H * (portrait ? 0.64 : 0.62) + (1 - fk) * 40;
         hg.save(); hg.globalAlpha = fk; glassRect(x, y, w, h, 40);
@@ -491,12 +508,10 @@
     // ---------- one frame ----------
     const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
     function renderAt(tIn, withUser = !CAPTURE) {
-      const t = clamp(tIn, 0, DURATION), bs = ballState(t);
+      const t = clamp(tIn, 0, DURATION), live = withUser && play.on ? playState() : null, bs = live || ballState(t);
       ball.position.copy(bs.pos); ball.quaternion.copy(bs.q);
-      // sideways steering offset (user only, never in capture)
-      const lane = withUser ? user.lane : 0, laneVec = V(0, 0, 0);
-      if (lane !== 0) { const fw = dirAt(t); laneVec.crossVectors(fw, UP).normalize().multiplyScalar(lane); ball.position.add(laneVec); }
-      trail.forEach((s, i) => { const p = ballState(t - (i + 1) * 0.035).pos; s.position.copy(p).add(laneVec); const f = 1 - i / TRAIL; s.scale.setScalar(R_BALL * 1.6 * f); s.material.opacity = 0.32 * f * clamp(bs.v / 5) * (bs.phase === "drop" ? 0 : 1); });
+      const laneVec = live ? live.laneVec : V(0, 0, 0);
+      trail.forEach((s, i) => { const p = live ? live.pos : ballState(t - (i + 1) * 0.035).pos; s.position.copy(p); s.visible = !live; const f = 1 - i / TRAIL; s.scale.setScalar(R_BALL * 1.6 * f); s.material.opacity = 0.32 * f * clamp(bs.v / 5) * (bs.phase === "drop" ? 0 : 1); });
       // bridge planks and hand ropes sag, sway and dip under the ball
       const onBridge = bs.phase === "A" && bs.s > BRIDGE.s0 - 1 && bs.s < BRIDGE.s1 + 1;
       const swayK = Math.sin(t * 1.6) * 0.05 + (onBridge ? Math.sin(t * 5) * 0.04 : 0);
@@ -518,13 +533,13 @@
         }
         handRopes.instanceMatrix.needsUpdate = true;
       }
-      const c = autoCam(t);
-      if (view === "ball" && lane !== 0) { c.target.addScaledVector(laneVec, 0.8); c.pos.addScaledVector(laneVec, 0.45); }
+      const c = autoCam(t, live);
+      if (live) { c.target.addScaledVector(laneVec, 0.7); c.pos.addScaledVector(laneVec, 0.5); }
       placeCamera(c, withUser ? user : NO_USER);
-      if (view === "ball" && withUser) camera.rotateZ(-user.laneV * 0.035);
+      if (live) camera.rotateZ(-user.laneV * 0.03);
       sky.position.copy(camera.position);
       sun.target.position.copy(c.target); sun.position.copy(c.target).addScaledVector(SUN, 80);
-      drawHud(t, c.shot, bs);
+      drawHud(t, c.shot, bs, !!live);
       renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
       brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
       bloomLevels.forEach((lv, i) => {
@@ -540,7 +555,7 @@
 
     // ---------- start ----------
     window.renderAt = (t) => renderAt(t, false);
-    window.__user = user;
+    window.__user = user; window.__play = play;
     window.TIMING = { LA: +LA.toFixed(1), LB: +LB.toFixed(1), bridge: BRIDGE_T, jump: JUMP, end: END_T };
     window.DURATION = DURATION; window.FPS = FPS;
     window.ready = (async () => {
@@ -574,7 +589,22 @@
       const r = track.getBoundingClientRect(), idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
       knob.style.left = `${(t / DURATION) * (r.width - 3 * (SEGMENTS.length - 1)) + Math.max(0, idx) * 3}px`;
     }
-    function setPlaying(v) { playing = v; playBtn.setAttribute("aria-label", v ? "Pause" : "Play"); playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>'; wake(); }
+    function enterPlay() {
+      if (play.on || CAPTURE) return;
+      const bs = ballState(clockT);
+      play.D = bs.phase === "drop" ? 0 : bs.phase === "A" ? bs.s : bs.phase === "jump" ? LA + JUMP_LEN / 2 : LA + JUMP_LEN + bs.s;
+      play.v = bs.phase === "drop" ? 1 : bs.v; play.q.copy(bs.q);
+      play.prevView = view; play.on = true;
+      setPlaying(false); setView("ball");
+      steerHint.innerHTML = "<kbd>←</kbd><kbd>→</kbd> 좌우 · <kbd>↑</kbd><kbd>↓</kbd> 가속·브레이크 · ▶ 자동";
+    }
+    function exitPlay() {
+      if (!play.on) return;
+      play.on = false; user.lane = user.laneV = 0;
+      setView(play.prevView);
+      steerHint.innerHTML = "<kbd>←</kbd><kbd>→</kbd> 구슬 조종";
+    }
+    function setPlaying(v) { if (v) exitPlay(); playing = v; playBtn.setAttribute("aria-label", v ? "Pause" : "Play"); playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>'; wake(); }
     const draw = () => { renderAt(clockT); updateBar(clockT); };
     function seek(t) { clockT = clamp(t, 0, DURATION); draw(); }
     const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
@@ -588,14 +618,13 @@
     addEventListener("keydown", (e) => {
       if (e.target === track) return;
       if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
-      if (e.code === "ArrowLeft" || e.code === "KeyA") { e.preventDefault(); steerKeys.left = true; }
-      if (e.code === "ArrowRight" || e.code === "KeyD") { e.preventDefault(); steerKeys.right = true; }
+      const k = KEYMAP[e.code];
+      if (k) { e.preventDefault(); keys[k] = true; enterPlay(); }
     });
-    addEventListener("keyup", (e) => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") steerKeys.left = false;
-      if (e.code === "ArrowRight" || e.code === "KeyD") steerKeys.right = false;
-    });
-    addEventListener("blur", () => { steerKeys.left = steerKeys.right = false; });
+    const KEYMAP = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down" };
+    addEventListener("keyup", (e) => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+    addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+    canvas.tabIndex = 0; canvas.addEventListener("pointerdown", () => canvas.focus({ preventScroll: true }));
     const pointers = new Map(); let pinch = 0, lastTap = 0, downAt = null;
     const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
     const setZoom = (z) => { user.zoom = clamp(z, 0.5, 2.2); if (!playing) draw(); };
@@ -626,12 +655,23 @@
         const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
         if (!pointers.size) { user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.7, 0.7); user.vyaw *= 0.93; user.vpitch *= 0.93; }
         { // steering: accelerate toward the held side, ease off when released, bounce gently off the trail edge
-          const want = (steerKeys.right ? 1 : 0) - (steerKeys.left ? 1 : 0);
+          const want = play.on ? (keys.right ? 1 : 0) - (keys.left ? 1 : 0) : 0;
           user.laneV += (want * 3.2 - user.laneV) * Math.min(1, dt * 8);
           user.lane += user.laneV * dt;
           if (Math.abs(user.lane) > LANE) { user.lane = Math.sign(user.lane) * LANE; user.laneV *= -0.35; }
         }
         if (user.returning) { user.yaw *= 0.88; user.pitch *= 0.88; user.zoom += (1 - user.zoom) * 0.12; if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) < 0.002) { user.yaw = user.pitch = 0; user.zoom = 1; user.returning = false; } }
+        if (play.on) { // roll the ball under the player's control
+          const st = playState(), tg = st.tg;
+          let a = -10.5 * tg.y - 0.3 * play.v + (keys.up ? 6 : 0) - (keys.down ? Math.sign(play.v || 1) * 8 : 0);
+          play.v = clamp(play.v + a * dt, -4, 10);
+          if (st.phase === "jump") play.v = Math.max(play.v, 4);
+          play.D = clamp(play.D + play.v * dt, 0, TOTAL);
+          if (play.D >= TOTAL || (play.D <= 0 && play.v < 0)) play.v = 0;
+          const axis = new THREE.Vector3().crossVectors(UP, V(tg.x, 0, tg.z).normalize()).normalize();
+          play.q.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, (play.v * dt) / R_BALL));
+          play.q.premultiply(new THREE.Quaternion().setFromAxisAngle(V(tg.x, 0, tg.z).normalize(), (-user.laneV * dt) / R_BALL));
+        }
         if (playing) clockT = (clockT + dt) % DURATION;
         draw();
         requestAnimationFrame(tick);
