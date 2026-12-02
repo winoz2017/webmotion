@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Han's World</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+KR:wght@500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #6fa7d8; overflow: hidden; font-family: Inter, "Noto Sans KR", -apple-system, system-ui, sans-serif; color: #fff; }
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    #stage { width: 100%; height: 100%; display: block; background: #8fc0e8; touch-action: none; cursor: grab; }
+    #stage.drag { cursor: grabbing; }
+    .glass { background: linear-gradient(145deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.1)); border: 1px solid rgba(255, 255, 255, 0.55); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); box-shadow: 0 10px 30px rgba(20, 50, 90, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+    .fade { transition: opacity .35s, transform .35s; }
+    .fade.hide { opacity: 0; pointer-events: none; }
+    .nav { position: absolute; left: 50%; bottom: 3.5%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 22px; user-select: none; -webkit-user-select: none; }
+    .nav.hide { transform: translate(-50%, 8px); }
+    .nav button { border: 0; cursor: pointer; color: #fff; }
+    .arrow { width: 42px; height: 42px; border-radius: 14px; background: rgba(20, 60, 100, 0.35); display: grid; place-items: center; }
+    .arrow svg { width: 20px; height: 20px; }
+    .dots { display: flex; gap: 6px; padding: 0 4px; }
+    .dot { min-width: 42px; height: 42px; padding: 0 12px; border-radius: 14px; background: rgba(20, 60, 100, 0.22); font: 600 13px/1 Inter, "Noto Sans KR", sans-serif; transition: background .25s; white-space: nowrap; }
+    .dot.on { background: #ff8a3d; box-shadow: 0 4px 14px rgba(255, 138, 61, 0.45); }
+    #autoBtn { min-width: 42px; height: 42px; padding: 0 12px; border-radius: 14px; background: rgba(20, 60, 100, 0.35); font: 600 13px/1 Inter, "Noto Sans KR", sans-serif; }
+    #autoBtn.on { background: rgba(255, 255, 255, 0.35); }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .hint { position: absolute; left: 50%; top: 4%; transform: translateX(-50%); padding: 9px 14px; border-radius: 14px; font: 600 14px/1 Inter, "Noto Sans KR", sans-serif; color: #fff; white-space: nowrap; }
+    .hint.hide { transform: translate(-50%, -8px); }
+    @media (max-width: 640px) { .dot { font-size: 0; min-width: 14px; width: 14px; height: 14px; padding: 0; border-radius: 7px; } .arrow, #autoBtn { height: 38px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage"></canvas>
+    <div class="hint glass fade" id="hint">← 스와이프해서 시점 전환 →</div>
+    <div class="nav glass fade" id="nav" role="group" aria-label="시점">
+      <button class="arrow" id="prev" type="button" aria-label="이전 시점"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="dots" id="dots"></div>
+      <button class="arrow" id="next" type="button" aria-label="다음 시점"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+      <button id="autoBtn" type="button" class="on" aria-pressed="true">자동</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      Han's World — a floating low poly island with a road, cars and people, and the 3D words "han's world".
+      Everything that moves (cars, people, clouds, the words, the automatic view cycle) is a pure function of t:
+        window.renderAt(t) · window.ready · ?t=7 hold · ?ui=0 capture · ?q=0.5 · ?ar=16:9 | 9:16 · ?view=2 start view
+      Swiping (or the arrows / ← → keys) switches between five views; that choice is user state, kept apart from t.
+    */
+    const DURATION = 25, FPS = 60;
+    const params = new URLSearchParams(location.search);
+    const CAPTURE = params.get("ui") === "0";
+    const portrait = params.get("ar") ? params.get("ar") === "9:16" : innerHeight > innerWidth;
+    const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080;
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const col = (h) => new THREE.Color(h);
+
+    const frameEl = document.getElementById("frame");
+    function fitFrame() { const s = Math.min(innerWidth / W, innerHeight / H); frameEl.style.width = `${W * s}px`; frameEl.style.height = `${H * s}px`; }
+    fitFrame(); addEventListener("resize", fitFrame);
+
+    // ---------- renderer ----------
+    const canvas = document.getElementById("stage"); canvas.width = RW; canvas.height = RH;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(1); renderer.setSize(RW, RH, false);
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 });
+    const blurLv = [2, 4, 8].map((d) => ({ a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }), b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }) }));
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(portrait ? 46 : 32, W / H, 0.1, 400);
+
+    // sky: soft blue studio gradient
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying vec3 vD; void main(){ float y = vD.y; vec3 c = mix(vec3(0.42, 0.66, 0.86), vec3(0.62, 0.82, 0.96), smoothstep(-0.6, 0.2, y)); c = mix(c, vec3(0.5, 0.74, 0.93), smoothstep(0.2, 0.9, y)); gl_FragColor = vec4(c, 1.0); }` }));
+    scene.add(sky);
+    scene.environment = (() => { const pm = new THREE.PMREMGenerator(renderer), env = new THREE.Scene(); env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`, fragmentShader: `varying vec3 vD; void main(){ float y = vD.y * 0.5 + 0.5; gl_FragColor = vec4(mix(vec3(0.35,0.45,0.4), vec3(1.0,1.15,1.3), smoothstep(0.3, 1.0, y)), 1.0); }` }))); return pm.fromScene(env, 0.04).texture; })();
+    scene.add(new THREE.HemisphereLight(0xdcecff, 0x5a6a4a, 1.25));
+    const sun = new THREE.DirectionalLight(0xfff3df, 3.0); sun.position.set(-9, 16, 7); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+    Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 50 });
+    scene.add(sun, sun.target);
+
+    const flat = (c, r = 0.85) => new THREE.MeshStandardMaterial({ color: c, roughness: r, flatShading: true });
+    const M = {
+      grass: flat(0x8fcf5a, 0.9), grassDark: flat(0x6fb24a), dirt: flat(0x6e4a34, 0.95), dirtDark: flat(0x523626, 0.95),
+      asphalt: flat(0x4a4f57, 0.75), curb: flat(0xb9bcbf), line: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }),
+      yellow: new THREE.MeshStandardMaterial({ color: 0xf6e04a, roughness: 0.5, emissive: 0x403a00 }),
+      rock: flat(0x3a3a40, 0.7), leaf: flat(0x47a64a, 0.8), leaf2: flat(0x5cbd55, 0.8), trunk: flat(0x6b4a30),
+      water: new THREE.MeshPhysicalMaterial({ color: 0xbfe6ff, roughness: 0.08, transmission: 0.55, thickness: 0.6, ior: 1.33, flatShading: true, envMapIntensity: 1.4 }),
+      lamp: flat(0x26282c, 0.5), skin: flat(0xf2c7a5), shoe: flat(0x2a2a2e),
+    };
+
+    // ---------- the island: a grass slab on a jagged low poly earth block ----------
+    const IW = 14, ID = 9, ROAD_X0 = -1.6, ROAD_X1 = 1.6; // island size; road runs along z
+    let waterMesh;
+    const island = new THREE.Group(); scene.add(island);
+    {
+      // underside: a jittered, faceted block that narrows downward
+      const r = seeded(3), g = new THREE.BoxGeometry(IW, 2.6, ID, 14, 4, 9).toNonIndexed(), pos = g.attributes.position;
+      const key = (x, y, z) => `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`, moved = new Map();
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), k = key(x, y, z);
+        if (!moved.has(k)) {
+          const depth = (1.3 - y) / 2.6; // 0 at the top, 1 at the bottom
+          const shrink = 1 - depth * (0.25 + r() * 0.12);
+          moved.set(k, [x * shrink + (r() - 0.5) * 0.35 * depth, y - (y < 1.2 ? (r() * 0.8 * depth) : 0), z * shrink + (r() - 0.5) * 0.35 * depth]);
+        }
+        pos.setXYZ(i, ...moved.get(k));
+      }
+      g.computeVertexNormals();
+      const colors = [], c = new THREE.Color();
+      for (let i = 0; i < pos.count; i += 3) { c.set(r() < 0.5 ? "#6e4a34" : "#5d3d2a").offsetHSL(0, 0, (r() - 0.5) * 0.06); for (let k = 0; k < 3; k++) colors.push(c.r, c.g, c.b); }
+      g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      const earth = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }));
+      earth.position.y = -1.3; earth.castShadow = earth.receiveShadow = true; island.add(earth);
+      // grass on both sides of the road, with a gentle hill on the left
+      const grassSide = (x0, x1, hill) => {
+        const gg = new THREE.PlaneGeometry(x1 - x0, ID, 10, 9); gg.rotateX(-Math.PI / 2); gg.translate((x0 + x1) / 2, 0, 0);
+        const p = gg.attributes.position;
+        for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); const edge = Math.abs(x - (hill > 0 ? x0 : x1)) < 0.01 || Math.abs(x - (hill > 0 ? x1 : x0)) < 0.01 || Math.abs(Math.abs(z) - ID / 2) < 0.01; p.setY(i, 0.12 + (edge ? 0 : hill * Math.max(0, Math.sin(((x - x0) / (x1 - x0)) * Math.PI)) * Math.max(0, Math.cos(z * 0.32)) * (0.6 + r() * 0.15))); }
+        gg.computeVertexNormals();
+        const m = new THREE.Mesh(gg.toNonIndexed(), M.grass); m.geometry.computeVertexNormals(); m.receiveShadow = true; island.add(m);
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.14, ID), M.grassDark); lip.position.set((x0 + x1) / 2, 0.05, 0); island.add(lip);
+      };
+      grassSide(-IW / 2, ROAD_X0 - 0.25, 1.1);
+      grassSide(ROAD_X1 + 0.25, IW / 2, 0.0);
+      // road: asphalt with curbs, white edge lines, yellow centre dashes
+      const road = new THREE.Mesh(new THREE.BoxGeometry(ROAD_X1 - ROAD_X0, 0.22, ID + 0.02), M.asphalt); road.position.y = 0.0; road.receiveShadow = true; island.add(road);
+      for (const x of [ROAD_X0 - 0.12, ROAD_X1 + 0.12]) { const cb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, ID), M.curb); cb.position.set(x, 0.02, 0); cb.receiveShadow = true; island.add(cb); }
+      for (const x of [ROAD_X0 + 0.15, ROAD_X1 - 0.15]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.01, ID), M.line); l.position.set(x, 0.115, 0); island.add(l); }
+      for (let z = -ID / 2 + 0.5; z < ID / 2; z += 1.2) { const d = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.015, 0.6), M.yellow); d.position.set(0, 0.118, z); island.add(d); }
+      // a little water channel cutting the right front corner
+      const water = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.5, 3.0, 4, 1, 4), M.water); water.position.set(IW / 2 - 1.6, -0.05, ID / 2 - 1.5); island.add(water);
+      waterMesh = water;
+    }
+
+    // trees: faceted, slightly jittered canopies on short trunks
+    const rnd = seeded(42);
+    function lowPolyBlob(rad, detail, jitter, seed) {
+      const g = new THREE.IcosahedronGeometry(rad, detail).toNonIndexed(), p = g.attributes.position, r = seeded(seed), map = new Map();
+      for (let i = 0; i < p.count; i++) { const k = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`; if (!map.has(k)) map.set(k, 1 + (r() - 0.5) * jitter); const f = map.get(k); p.setXYZ(i, p.getX(i) * f, p.getY(i) * f, p.getZ(i) * f); }
+      g.computeVertexNormals(); return g;
+    }
+    const swayers = [];
+    function tree(x, z, s, tall = 1) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * s, 0.11 * s, 1.2 * s * tall, 5), M.trunk); trunk.position.y = 0.6 * s * tall; trunk.castShadow = true; g.add(trunk);
+      const top = new THREE.Mesh(lowPolyBlob(0.75 * s, 1, 0.35, Math.floor(rnd() * 999)), rnd() < 0.5 ? M.leaf : M.leaf2);
+      top.scale.set(1, 1.35 * tall, 1); top.position.y = (1.35 + 0.5 * tall) * s; top.castShadow = true; top.receiveShadow = true; g.add(top);
+      g.position.set(x, 0.12, z); island.add(g); swayers.push({ obj: top, ph: rnd() * 6 }); return g;
+    }
+    tree(-5.2, -2.6, 1.0, 1.15); tree(-3.6, -3.2, 1.25, 1.0); tree(-6.1, 1.8, 0.8, 0.9); tree(4.6, -2.4, 1.15, 1.05); tree(5.8, 2.2, 0.7, 0.9);
+    // bushes and rocks
+    const bushGeo = lowPolyBlob(0.38, 0, 0.3, 7), rockGeo = lowPolyBlob(0.45, 0, 0.6, 9);
+    for (const [x, z, s] of [[-4.2, -2.4, 1.2], [-6.2, -0.6, 0.9], [3.6, 0.6, 1.1], [5.2, 3.6, 0.9], [4.0, -3.8, 1.0], [-2.6, 3.6, 0.8], [6.3, -0.8, 0.9]]) { const b = new THREE.Mesh(bushGeo, M.leaf2); b.position.set(x, 0.3 * s, z); b.scale.setScalar(s); b.castShadow = true; island.add(b); }
+    for (const [x, z, s, ry] of [[-4.3, 2.2, 1.3, 0.4], [-3.6, 2.8, 0.9, 1.2], [-4.8, 3.2, 0.7, 2.0], [3.2, 3.6, 1.2, 0.8], [2.8, 2.9, 0.7, 2.6], [6.1, -3.2, 0.9, 1.5]]) { const k = new THREE.Mesh(rockGeo, M.rock); k.position.set(x, 0.18 * s, z); k.scale.set(s, s * 0.6, s * 0.9); k.rotation.y = ry; k.castShadow = k.receiveShadow = true; island.add(k); }
+    // grass tufts
+    { const tuft = new THREE.ConeGeometry(0.05, 0.22, 3); tuft.translate(0, 0.11, 0); const n = 140, im = new THREE.InstancedMesh(tuft, M.grassDark, n), m4 = new THREE.Matrix4(); let k = 0; for (let i = 0; i < 600 && k < n; i++) { const x = (rnd() - 0.5) * (IW - 0.6), z = (rnd() - 0.5) * (ID - 0.6); if (x > ROAD_X0 - 0.5 && x < ROAD_X1 + 0.5) continue; if (x > IW / 2 - 2.8 && z > ID / 2 - 3.2) continue; m4.makeTranslation(x, 0.12, z); im.setMatrixAt(k++, m4); } im.count = k; island.add(im); }
+    // street lamp
+    let lampGlow;
+    { const g = new THREE.Group(); const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.2, 6), M.lamp); pole.position.y = 1.1; pole.castShadow = true; g.add(pole);
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.1, 0.3, 6), M.lamp); head.position.y = 2.3; g.add(head);
+      lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.4, 1.0), toneMapped: false })); lampGlow.position.y = 2.2; g.add(lampGlow);
+      g.position.set(ROAD_X0 - 0.75, 0.12, 0.6); island.add(g); }
+
+    // ---------- 3D words: han's world ----------
+    const FONT = {"cssFontWeight":"bold","ascender":1216,"underlinePosition":-100,"cssFontStyle":"normal","boundingBox":{"yMin":-333,"xMin":-162,"yMax":1216,"xMax":1681},"resolution":1000,"original_font_information":{"postscript_name":"Helvetiker-Bold","version_string":"Version 1.00 2004 initial release","vendor_url":"http://www.magenta.gr","full_font_name":"Helvetiker Bold","font_family_name":"Helvetiker","copyright":"Copyright (c) Magenta ltd, 2004.","description":"","trademark":"","designer":"","designer_url":"","unique_font_identifier":"Magenta ltd:Helvetiker Bold:22-10-104","license_url":"http://www.ellak.gr/fonts/MgOpen/license.html","license_description":"Copyright (c) 2004 by MAGENTA Ltd. All Rights Reserved.\r\n\r\nPermission is hereby granted, free of charge, to any person obtaining a copy of the fonts accompanying this license (\"Fonts\") and associated documentation files (the \"Font Software\"), to reproduce and distribute the Font Software, including without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the Font Software, and to permit persons to whom the Font Software is furnished to do so, subject to the following conditions: \r\n\r\nThe above copyright and this permission notice shall be included in all copies of one or more of the Font Software typefaces.\r\n\r\nThe Font Software may be modified, altered, or added to, and in particular the designs of glyphs or characters in the Fonts may be modified and additional glyphs or characters may be added to the Fonts, only if the fonts are renamed to names not containing the word \"MgOpen\", or if the modifications are accepted for inclusion in the Font Software itself by the each appointed Administrator.\r\n\r\nThis License becomes null and void to the extent applicable to Fonts or Font Software that has been modified and is distributed under the \"MgOpen\" name.\r\n\r\nThe Font Software may be sold as part of a larger software package but no copy of one or more of the Font Software typefaces may be sold by itself. \r\n\r\nTHE FONT SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL MAGENTA OR PERSONS OR BODIES IN CHARGE OF ADMINISTRATION AND MAINTENANCE OF THE FONT SOFTWARE BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.","manufacturer_name":"Magenta ltd","font_sub_family_name":"Bold"},"descender":-334,"familyName":"Helvetiker","lineHeight":1549,"underlineThickness":50,"glyphs":{"d":{"x_min":0,"x_max":722,"ha":836,"o":"m 722 0 l 530 0 l 530 101 q 303 -26 449 -26 q 72 103 155 -26 q 0 373 0 214 q 72 642 0 528 q 305 775 156 775 q 433 743 373 775 q 530 656 492 712 l 530 1013 l 722 1013 l 722 0 m 361 600 q 234 523 280 600 q 196 372 196 458 q 233 220 196 286 q 358 143 278 143 q 489 216 442 143 q 530 369 530 280 q 491 522 530 456 q 361 600 443 600 "},"o":{"x_min":0,"x_max":764,"ha":871,"o":"m 380 -26 q 105 86 211 -26 q 0 371 0 199 q 104 660 0 545 q 380 775 209 775 q 658 659 552 775 q 764 371 764 544 q 658 86 764 199 q 380 -26 552 -26 m 379 141 q 515 216 466 141 q 557 373 557 280 q 515 530 557 465 q 379 607 466 607 q 245 530 294 607 q 204 373 204 465 q 245 217 204 282 q 379 141 294 141 "},"s":{"x_min":0,"x_max":681,"ha":775,"o":"m 681 229 q 568 33 681 105 q 340 -29 471 -29 q 107 39 202 -29 q 0 245 0 114 l 201 245 q 252 155 201 189 q 358 128 295 128 q 436 144 401 128 q 482 205 482 166 q 363 284 482 255 q 143 348 181 329 q 25 533 25 408 q 129 716 25 647 q 340 778 220 778 q 554 710 465 778 q 658 522 643 643 l 463 522 q 419 596 458 570 q 327 622 380 622 q 255 606 290 622 q 221 556 221 590 q 339 473 221 506 q 561 404 528 420 q 681 229 681 344 "},"n":{"x_min":0,"x_max":669,"ha":782,"o":"m 669 0 l 469 0 l 469 452 q 442 553 469 513 q 352 601 412 601 q 245 553 290 601 q 200 441 200 505 l 200 0 l 0 0 l 0 748 l 194 748 l 194 659 q 289 744 230 713 q 416 775 349 775 q 600 700 531 775 q 669 509 669 626 l 669 0 "},"r":{"x_min":0,"x_max":431.9375,"ha":513,"o":"m 431 564 q 269 536 320 564 q 200 395 200 498 l 200 0 l 0 0 l 0 748 l 183 748 l 183 618 q 285 731 224 694 q 431 768 345 768 l 431 564 "},"w":{"x_min":0,"x_max":1056.953125,"ha":1150,"o":"m 1056 749 l 848 0 l 647 0 l 527 536 l 412 0 l 211 0 l 0 749 l 202 749 l 325 226 l 429 748 l 633 748 l 740 229 l 864 749 l 1056 749 "},"a":{"x_min":0,"x_max":700,"ha":786,"o":"m 700 0 l 488 0 q 465 93 469 45 q 365 5 427 37 q 233 -26 303 -26 q 65 37 130 -26 q 0 205 0 101 q 120 409 0 355 q 343 452 168 431 q 465 522 465 468 q 424 588 465 565 q 337 611 384 611 q 250 581 285 611 q 215 503 215 552 l 26 503 q 113 707 26 633 q 328 775 194 775 q 538 723 444 775 q 657 554 657 659 l 657 137 q 666 73 657 101 q 700 33 675 45 l 700 0 m 465 297 l 465 367 q 299 322 358 340 q 193 217 193 287 q 223 150 193 174 q 298 127 254 127 q 417 175 370 127 q 465 297 465 224 "},"h":{"x_min":0,"x_max":669,"ha":782,"o":"m 669 0 l 469 0 l 469 390 q 449 526 469 472 q 353 607 420 607 q 248 554 295 607 q 201 441 201 501 l 201 0 l 0 0 l 0 1013 l 201 1013 l 201 665 q 303 743 245 715 q 425 772 362 772 q 609 684 542 772 q 669 484 669 605 l 669 0 "},"'":{"x_min":0,"x_max":192,"ha":289,"o":"m 192 834 q 137 692 192 751 q 0 626 82 632 l 0 697 q 101 830 101 726 l 0 830 l 0 1013 l 192 1013 l 192 834 "},"l":{"x_min":41,"x_max":240,"ha":363,"o":"m 240 0 l 41 0 l 41 1013 l 240 1013 l 240 0 "}," ":{"x_min":0,"x_max":0,"ha":375}}};
+    function textShapes(font, text, size) {
+      const scale = size / font.resolution, shapes = []; let offsetX = 0;
+      for (const ch of text) {
+        const glyph = font.glyphs[ch]; if (!glyph) { offsetX += size * 0.3; continue; }
+        const path = new THREE.ShapePath(), o = (glyph.o || "").trim().split(/\s+/);
+        const X = (v) => parseFloat(v) * scale + offsetX, Y = (v) => parseFloat(v) * scale;
+        for (let i = 0; i < o.length;) { const cmd = o[i++];
+          if (cmd === "m") path.moveTo(X(o[i++]), Y(o[i++])); else if (cmd === "l") path.lineTo(X(o[i++]), Y(o[i++]));
+          else if (cmd === "q") { const x = X(o[i++]), y = Y(o[i++]), cx = X(o[i++]), cy = Y(o[i++]); path.quadraticCurveTo(cx, cy, x, y); }
+          else if (cmd === "b") { const x = X(o[i++]), y = Y(o[i++]), c1x = X(o[i++]), c1y = Y(o[i++]), c2x = X(o[i++]), c2y = Y(o[i++]); path.bezierCurveTo(c1x, c1y, c2x, c2y, x, y); } }
+        shapes.push(...path.toShapes()); offsetX += glyph.ha * scale;
+      }
+      return shapes;
+    }
+    const words = new THREE.Group(); scene.add(words);
+    const LETTERS = [];
+    {
+      // each character is its own mesh so it can hop on its own; low curve segments keep the facets
+      const text = "han's world", size = 1.25, scale = size / FONT.resolution;
+      const palette = [0xff8a3d, 0xffc53d, 0x5ccf7a, 0x4fa8ff, 0xb57dff, 0xff6b8b];
+      let x = 0, k = 0; const items = [];
+      for (const ch of text) {
+        const glyph = FONT.glyphs[ch]; const adv = (glyph ? glyph.ha : 300) * scale;
+        if (ch !== " " && glyph) {
+          const geo = new THREE.ExtrudeGeometry(textShapes(FONT, ch, size), { depth: 0.38, curveSegments: 3, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.035, bevelSegments: 1 });
+          geo.computeBoundingBox(); const bb = geo.boundingBox; geo.translate(-(bb.min.x + bb.max.x) / 2, 0, -0.19);
+          const m = new THREE.Mesh(geo, [flat(palette[k % palette.length], 0.55), flat(new THREE.Color(palette[k % palette.length]).multiplyScalar(0.7).getHex(), 0.6)]);
+          m.castShadow = true; items.push({ m, cx: x + adv / 2, i: k++ });
+        }
+        x += adv;
+      }
+      items.forEach((it) => { it.m.position.x = it.cx - x / 2; words.add(it.m); LETTERS.push(it); });
+      words.position.set(0, 3.9, -1.6);
+    }
+
+    // ---------- cars ----------
+    const CAR_COLORS = [0x2b2f3a, 0xe74c3c, 0xf5f5f0, 0x3b82f6, 0xf2b630, 0x2fb58c];
+    function makeCar(c) {
+      const g = new THREE.Group(), body = flat(c, 0.35); body.metalness = 0.2;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 1.3), body); base.position.y = 0.24; base.castShadow = true; g.add(base);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.2, 0.68), body); cabin.position.set(0, 0.44, -0.05); cabin.castShadow = true; g.add(cabin);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.555, 0.13, 0.62), new THREE.MeshStandardMaterial({ color: 0x1d2633, roughness: 0.1, metalness: 0.6 })); glass.position.set(0, 0.45, -0.05); g.add(glass);
+      for (const [x, z] of [[-0.3, 0.42], [0.3, 0.42], [-0.3, -0.42], [0.3, -0.42]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8), M.shoe); w.rotation.z = Math.PI / 2; w.position.set(x, 0.12, z); g.add(w); }
+      const lights = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.02), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.5, 1.2), toneMapped: false })); lights.position.set(0, 0.28, 0.66); g.add(lights);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.02), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.15, 0.1), toneMapped: false })); tail.position.set(0, 0.3, -0.66); g.add(tail);
+      island.add(g); return g;
+    }
+    // lane, direction, speed, phase: each car loops along the road, appearing and leaving through the island's ends
+    const CARS = [[0.75, 1, 1.7, 0.0, 0], [0.75, 1, 1.7, 0.45, 1], [-0.75, -1, 2.1, 0.1, 2], [-0.75, -1, 2.1, 0.62, 3], [0.75, 1, 1.7, 0.8, 4], [-0.75, -1, 2.1, 0.33, 5]].map(([x, dir, sp, ph, ci]) => ({ x, dir, sp, ph, g: makeCar(CAR_COLORS[ci]) }));
+    const LOOP = ID + 4; // a little off-island travel so cars don't pop
+    function carZ(car, t) { return ((car.ph * LOOP + t * car.sp) % LOOP) - LOOP / 2; }
+
+    // ---------- people ----------
+    const PEOPLE = [];
+    function makePerson(shirt, pants, s = 1) {
+      const g = new THREE.Group();
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.3, 0.07), flat(pants)); legL.geometry.translate(0, -0.15, 0); legL.position.set(-0.05, 0.32, 0);
+      const legR = legL.clone(); legR.position.x = 0.05;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.12), flat(shirt)); torso.position.y = 0.47;
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.27, 0.06), flat(shirt)); armL.geometry.translate(0, -0.13, 0); armL.position.set(-0.13, 0.6, 0);
+      const armR = armL.clone(); armR.position.x = 0.13;
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.08, 0), M.skin); head.position.y = 0.72;
+      [legL, legR, torso, armL, armR, head].forEach((m) => { m.castShadow = true; g.add(m); });
+      g.scale.setScalar(s); island.add(g); return { g, legL, legR, armL, armR };
+    }
+    const WALK = [ // path type, params
+      { kind: "line", a: V(ROAD_X0 - 0.5, 0.12, -ID / 2 + 0.4), b: V(ROAD_X0 - 0.5, 0.12, ID / 2 - 0.4), sp: 0.32, ph: 0.1, c: [0x2a2a30, 0x22252b] },
+      { kind: "line", a: V(ROAD_X1 + 0.5, 0.12, ID / 2 - 0.4), b: V(ROAD_X1 + 0.5, 0.12, -ID / 2 + 0.6), sp: 0.28, ph: 0.5, c: [0xe8e2d4, 0x9aa0a8] },
+      { kind: "cross", a: V(ROAD_X0 - 0.6, 0.12, -0.6), b: V(ROAD_X1 + 0.6, 0.12, -0.6), sp: 0.22, ph: 0.0, c: [0xff7a59, 0x334455] },
+      { kind: "loop", center: V(-4.9, 0.12, 0.2), r: 0.9, sp: 0.25, ph: 0.3, c: [0x4fa8ff, 0x2f3a4a] },
+      { kind: "loop", center: V(4.9, 0.12, -0.6), r: 0.7, sp: -0.3, ph: 0.7, c: [0xf2c94c, 0x5a4636] },
+      { kind: "stand", p: V(ROAD_X1 + 0.55, 0.12, 2.6), ph: 0.4, c: [0xb57dff, 0x2a2a30] },
+    ];
+    WALK.forEach((w) => PEOPLE.push({ w, ...makePerson(w.c[0], w.c[1]) }));
+    function personAt(w, t) { // position, facing and walking phase from t
+      if (w.kind === "line") { const L = w.a.distanceTo(w.b), d = ((w.ph * L * 2 + t * w.sp) % (L * 2)); const fwd = d < L, k = fwd ? d / L : 2 - d / L; const p = w.a.clone().lerp(w.b, k), dir = (fwd ? w.b.clone().sub(w.a) : w.a.clone().sub(w.b)).normalize(); return { p, dir, walk: 1 }; }
+      if (w.kind === "cross") { // waits at the kerb, then crosses when the road is clear
+        const cyc = 9, u = ((t / cyc + w.ph) % 1) * cyc, half = cyc / 2, back = u >= half, uu = back ? u - half : u, walkT = (w.a.distanceTo(w.b)) / w.sp, wait = half - walkT;
+        const k = uu < wait ? 0 : clamp((uu - wait) / walkT); const from = back ? w.b : w.a, to = back ? w.a : w.b;
+        return { p: from.clone().lerp(to, k), dir: to.clone().sub(from).normalize(), walk: uu >= wait && k < 1 ? 1 : 0 };
+      }
+      if (w.kind === "loop") { const a = w.ph * 6.283 + t * w.sp; return { p: w.center.clone().add(V(Math.cos(a) * w.r, 0, Math.sin(a) * w.r)), dir: V(-Math.sin(a) * Math.sign(w.sp), 0, Math.cos(a) * Math.sign(w.sp)), walk: 1 }; }
+      return { p: w.p.clone(), dir: V(-1, 0, 0.3).normalize(), walk: 0, wave: 1 };
+    }
+
+    // a few low poly clouds and birds around the island
+    const clouds = [];
+    { const cm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, emissive: 0xdfefff, emissiveIntensity: 0.25 });
+      for (let i = 0; i < 6; i++) { const g = new THREE.Group(); for (let k = 0; k < 3; k++) { const b = new THREE.Mesh(lowPolyBlob(0.8 + rnd() * 0.6, 0, 0.3, 300 + i * 3 + k), cm); b.position.set((k - 1) * 1.1, rnd() * 0.4, rnd() * 0.5); b.scale.y = 0.65; g.add(b); } g.position.set((rnd() - 0.5) * 40, 4 + rnd() * 6, -10 - rnd() * 14); scene.add(g); clouds.push({ g, base: g.position.clone(), sp: 0.2 + rnd() * 0.3 }); } }
+
+    // ---------- views (switched by swipe; each drifts a little with t) ----------
+    const fitK = portrait ? 2.0 : 1;
+    const VIEWS = [
+      { name: "Island", ko: "전경", pos: V(-10.5, 8.6, 12.2), target: V(0.2, 1.4, 0) },
+      { name: "Words", ko: "han's world", pos: V(-2.6, 5.6, 10.5), target: V(0, 3.0, -1.6) },
+      { name: "Street", ko: "도로", pos: V(0.2, 1.2, 7.4), target: V(0, 0.6, -1) },
+      { name: "Top", ko: "위에서", pos: V(0.01, 19, 6.5), target: V(0, 0.5, 0) },
+      { name: "Creek", ko: "수로", pos: V(10.5, 3.4, 9.5), target: V(3.5, 0.3, 1.2) },
+    ];
+    function viewCam(i, t) {
+      const v = VIEWS[i], tg = v.target.clone(), off = v.pos.clone().sub(tg).multiplyScalar(fitK);
+      off.applyAxisAngle(V(0, 1, 0), Math.sin(t * 0.25 + i) * 0.09); // gentle drift
+      return { pos: tg.clone().add(off).add(V(0, Math.sin(t * 0.4 + i) * 0.15, 0)), target: tg };
+    }
+    const AUTO_EACH = DURATION / VIEWS.length, BLEND = 0.9;
+    function autoView(t) { const i = Math.floor(t / AUTO_EACH) % VIEWS.length, s = t - i * AUTO_EACH; return { i, from: (i + VIEWS.length - 1) % VIEWS.length, k: t < AUTO_EACH && i === 0 ? 1 : expoInOut(clamp(s / BLEND)) }; }
+    function mixCam(A, B, k) { const arc = Math.sin(Math.PI * k); const pos = A.pos.clone().lerp(B.pos, k); pos.y += arc * 1.5; return { pos, target: A.target.clone().lerp(B.target, k) }; }
+
+    // ---------- post: tilt-shift miniature blur, bloom, Neutral tone mapping, grain, vignette ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), quadScene = new THREE.Scene(); quadScene.add(quad);
+    const vs = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+    const blurMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv; void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+        c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+        c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703; gl_FragColor = vec4(c, 1.0); }` });
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: { tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, uFocus: { value: 0.5 }, uBand: { value: 0.26 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) } },
+      vertexShader: vs,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2; uniform float uFocus, uBand, uSeed; uniform vec2 uRes; varying vec2 vUv;
+        vec3 neutral(vec3 c){ const float start = 0.76, desat = 0.15; float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c; const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g); }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec3 sharp = texture2D(tHdr, vUv).rgb;
+          float dist = max(0.0, abs(vUv.y - uFocus) - uBand);               // tilt-shift: sharp band, soft above and below
+          float k = smoothstep(0.0, 0.5, dist) * 0.8;
+          vec3 soft1 = texture2D(tB0, vUv).rgb, soft2 = texture2D(tB1, vUv).rgb, soft3 = texture2D(tB2, vUv).rgb;
+          vec3 c = mix(sharp, soft1, smoothstep(0.0, 0.33, k)); c = mix(c, soft2, smoothstep(0.33, 0.66, k)); c = mix(c, soft3, smoothstep(0.66, 1.0, k));
+          vec3 bright = max(soft2 - 1.0, 0.0) * 0.6;                         // gentle bloom from the blurred copy
+          c = toSRGB(neutral(c + bright));
+          vec2 d = vUv - 0.5; c *= mix(1.0, smoothstep(0.95, 0.25, length(d) * 1.2), 0.3);
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.025;
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); };
+
+    // ---------- user state, kept apart from t ----------
+    const user = { view: params.has("view") ? clamp(Number(params.get("view")), 0, VIEWS.length - 1) : null, from: 0, changedAt: -1e9, orbit: 0, vorbit: 0, pitch: 0, zoom: 1 };
+    let realNow = 0; // seconds since load, for the user's view transition (not part of t)
+
+    // ---------- one frame ----------
+    const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
+    function renderAt(tIn, withUser = !CAPTURE) {
+      const t = ((tIn % DURATION) + DURATION) % DURATION;
+      // cars
+      CARS.forEach((car) => { const z = carZ(car, t) * car.dir; car.g.position.set(car.x, 0.11, z); car.g.rotation.y = car.dir > 0 ? 0 : Math.PI; car.g.visible = Math.abs(z) < ID / 2 + 0.2; const edge = clamp((ID / 2 + 0.2 - Math.abs(z)) / 0.6); car.g.scale.setScalar(Math.max(0.001, edge)); });
+      // people
+      PEOPLE.forEach((pp, i) => {
+        const st = personAt(pp.w, t); pp.g.position.copy(st.p); pp.g.rotation.y = Math.atan2(st.dir.x, st.dir.z);
+        const sw = Math.sin(t * 7 + i) * 0.55 * st.walk;
+        pp.legL.rotation.x = sw; pp.legR.rotation.x = -sw; pp.armL.rotation.x = -sw * 0.8; pp.armR.rotation.x = st.wave ? -2.6 + Math.sin(t * 6) * 0.35 : sw * 0.8;
+        pp.g.position.y = 0.12 + Math.abs(Math.sin(t * 7 + i)) * 0.02 * st.walk;
+      });
+      // words: a wave runs through the letters, the line floats and turns slightly
+      LETTERS.forEach((L) => { const ph = t * 2.2 - L.i * 0.45; L.m.position.y = Math.max(0, Math.sin(ph)) * 0.35; L.m.rotation.y = Math.sin(ph) * 0.15; });
+      words.position.y = 3.9 + Math.sin(t * 0.8) * 0.12; words.rotation.y = Math.sin(t * 0.3) * 0.12;
+      swayers.forEach((s) => (s.obj.rotation.z = Math.sin(t * 1.3 + s.ph) * 0.03));
+      clouds.forEach((c) => c.g.position.set(((c.base.x + t * c.sp + 20) % 40) - 20, c.base.y, c.base.z));
+      island.position.y = Math.sin(t * 0.6) * 0.08; island.rotation.z = Math.sin(t * 0.45) * 0.006;
+      lampGlow.material.color.setRGB(1.6, 1.4, 1.0).multiplyScalar(1 + 0.2 * Math.sin(t * 3));
+
+      // camera: automatic cycle from t, or the view the user swiped to
+      let c;
+      if (withUser && user.view !== null) {
+        const k = expoInOut(clamp((realNow - user.changedAt) / 0.9));
+        c = mixCam(viewCam(user.from, t), viewCam(user.view, t), k);
+      } else {
+        const a = autoView(t); c = mixCam(viewCam(a.from, t), viewCam(a.i, t), a.k);
+      }
+      if (withUser) { const sph = new THREE.Spherical().setFromVector3(c.pos.clone().sub(c.target)); sph.theta += user.orbit; sph.phi = clamp(sph.phi - user.pitch, 0.05, 1.5); sph.radius *= user.zoom; c.pos = c.target.clone().add(new THREE.Vector3().setFromSpherical(sph)); }
+      camera.position.copy(c.pos); camera.lookAt(c.target);
+      camera.updateMatrixWorld(); // project() below must use this frame's camera, not the last one
+      sky.position.copy(camera.position);
+      // focus band follows the target's height on screen
+      const fp = c.target.clone().project(camera); finalMat.uniforms.uFocus.value = clamp(fp.y * 0.5 + 0.5, 0.25, 0.75);
+
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      copyMat.uniforms.tSrc.value = hdrRT.texture; pass(copyMat, blurLv[0].a);
+      blurLv.forEach((lv, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = blurLv[i - 1].a.texture; pass(copyMat, lv.a); }
+        for (let r = 0; r < 2; r++) {
+          blurMat.uniforms.tSrc.value = lv.a.texture; blurMat.uniforms.uDir.value.set(1 / lv.a.width, 0); pass(blurMat, lv.b);
+          blurMat.uniforms.tSrc.value = lv.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / lv.a.height); pass(blurMat, lv.a);
+        }
+      });
+      const u = finalMat.uniforms;
+      u.tHdr.value = hdrRT.texture; u.tB0.value = blurLv[0].a.texture; u.tB1.value = blurLv[1].a.texture; u.tB2.value = blurLv[2].a.texture;
+      u.uSeed.value = (Math.round(t * FPS) * 7.13) % 1000;
+      pass(finalMat, null);
+      return c;
+    }
+
+    window.renderAt = (t) => renderAt(t, false);
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => { for (const wt of [0, 6, 11, 16, 21]) renderAt(wt, false); })();
+
+    // ---------- UI: swipe / arrows / dots / keys switch views ----------
+    const nav = document.getElementById("nav"), hint = document.getElementById("hint"), dotsEl = document.getElementById("dots"), autoBtn = document.getElementById("autoBtn");
+    if (CAPTURE) { nav.style.display = "none"; hint.style.display = "none"; }
+    dotsEl.innerHTML = VIEWS.map((v, i) => `<button class="dot" type="button" data-i="${i}" aria-label="${v.ko}">${v.ko}</button>`).join("");
+    const dotEls = [...dotsEl.querySelectorAll(".dot")];
+    let clock = Number(params.get("t")) || 0, frozen = params.has("t");
+    function currentIndex() { return user.view !== null ? user.view : autoView(clock).i; }
+    function goTo(i) {
+      const cur = currentIndex(); i = (i + VIEWS.length) % VIEWS.length;
+      user.from = cur; user.view = i; user.changedAt = realNow; user.orbit = user.pitch = 0; user.zoom = 1;
+      autoBtn.classList.remove("on"); autoBtn.setAttribute("aria-pressed", "false");
+      wake(); updateDots();
+    }
+    function setAuto() { user.view = null; user.orbit = user.pitch = 0; user.zoom = 1; autoBtn.classList.add("on"); autoBtn.setAttribute("aria-pressed", "true"); updateDots(); }
+    function updateDots() { const i = currentIndex(); dotEls.forEach((d, k) => d.classList.toggle("on", k === i)); }
+    document.getElementById("prev").addEventListener("click", () => goTo(currentIndex() - 1));
+    document.getElementById("next").addEventListener("click", () => goTo(currentIndex() + 1));
+    dotsEl.addEventListener("click", (e) => { const b = e.target.closest(".dot"); if (b) goTo(Number(b.dataset.i)); });
+    autoBtn.addEventListener("click", () => (user.view === null ? goTo(currentIndex()) : setAuto()));
+    addEventListener("keydown", (e) => {
+      if (e.code === "ArrowRight" || e.code === "KeyD") { e.preventDefault(); goTo(currentIndex() + 1); }
+      if (e.code === "ArrowLeft" || e.code === "KeyA") { e.preventDefault(); goTo(currentIndex() - 1); }
+      if (e.code === "Space") { e.preventDefault(); frozen = !frozen; }
+    });
+    // swipe: a quick horizontal flick switches views; a slow drag orbits a little; pinch / wheel zoom
+    const pointers = new Map(); let down = null, pinch = 0;
+    const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pointers.size === 2) pinch = span(); down = { x: e.clientX, y: e.clientY, time: performance.now(), moved: 0 }; canvas.classList.add("drag"); wake(); });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId); if (!p) return;
+      if (pointers.size >= 2) { p.x = e.clientX; p.y = e.clientY; const d = span(); if (pinch > 0) user.zoom = clamp(user.zoom * (pinch / d), 0.5, 1.8); pinch = d; return; }
+      const k = 2.4 / canvas.getBoundingClientRect().height; user.vorbit = -(e.clientX - p.x) * k; user.orbit = clamp(user.orbit + user.vorbit, -0.9, 0.9); user.pitch = clamp(user.pitch + (e.clientY - p.y) * k, -0.5, 0.5);
+      if (down) down.moved += Math.abs(e.clientX - p.x);
+      p.x = e.clientX; p.y = e.clientY;
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; if (!pointers.size) canvas.classList.remove("drag");
+      if (!down) return;
+      const dx = e.clientX - down.x, dt = performance.now() - down.time, w = canvas.getBoundingClientRect().width;
+      const dy = e.clientY - down.y;
+      if ((Math.abs(dx) > w * 0.08 && dt < 450) || (Math.abs(dx) > w * 0.2 && Math.abs(dx) > Math.abs(dy) * 1.5)) { user.orbit = 0; goTo(currentIndex() + (dx < 0 ? 1 : -1)); } // flick or long sideways swipe: next / previous view
+      down = null;
+    });
+    canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); canvas.classList.remove("drag"); down = null; });
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); user.zoom = clamp(user.zoom * Math.exp(e.deltaY * 0.0012), 0.5, 1.8); }, { passive: false });
+    let idle;
+    function wake() { [nav, hint].forEach((el) => el.classList.remove("hide")); clearTimeout(idle); idle = setTimeout(() => [nav, hint].forEach((el) => el.classList.add("hide")), 3500); }
+
+    window.ready.then(() => {
+      if (CAPTURE) return;
+      wake(); updateDots();
+      let last = null;
+      const tick = (now) => {
+        const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000); last = now; realNow += dt;
+        if (!frozen) clock = (clock + dt) % DURATION;
+        if (!pointers.size) { user.orbit *= 0.96; user.pitch *= 0.96; }
+        renderAt(clock, true); updateDots();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
