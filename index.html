@@ -184,6 +184,12 @@
     .t-room .wall::after { content: ""; position: absolute; left: -26px; right: -26px; bottom: -34px; height: 36px; border-radius: 50%; background: linear-gradient(#c08a64, #7a4b36); }
     .t-room .lamp { position: absolute; left: 60%; top: 44%; width: 26px; height: 20px; border-radius: 6px 6px 3px 3px; background: rgba(255, 235, 200, 0.85); box-shadow: 0 0 26px 10px rgba(255, 190, 110, 0.6); }
 
+    /* thumbnail: namsan tower */
+    .t-namsan { background: linear-gradient(#3b5aa3, #f0a57a 75%, #8a6a8a); }
+    .t-namsan .hill { position: absolute; left: -10%; right: -10%; bottom: -55%; height: 100%; border-radius: 50%; background: radial-gradient(circle at 50% 30%, #4f7a3a, #2a4a24); }
+    .t-namsan .tw { position: absolute; left: 50%; bottom: 40%; width: 6px; height: 46%; transform: translateX(-50%); background: linear-gradient(#d8342c 0 6%, #fff 6% 12%, #d8342c 12% 18%, #fff 18% 30%, #f2f0ec 30%); border-radius: 3px; }
+    .t-namsan .tw::after { content: ""; position: absolute; left: 50%; top: 40%; width: 26px; height: 18px; transform: translateX(-50%); border-radius: 6px; background: repeating-linear-gradient(#ffffff 0 4px, #ffd08a 4px 7px); box-shadow: 0 0 14px rgba(255, 210, 140, 0.8); }
+
     footer { color: var(--muted); font-size: 0.85rem; }
     kbd {
       font: inherit; font-size: 0.8rem;
@@ -245,6 +251,7 @@
       { path: "/idea-to-app", file: "claude-code-idea-to-app.html", title: "Idea → App", desc: "15초 글래스모피즘 설명 장면. 채팅·계획·코드·출시 네 장면을 카메라가 통과하고, 아래 시간 바로 원하는 장면을 바로 볼 수 있습니다.", thumb: '<div class="thumb t-ita"><span class="pane"></span><b>Idea <i>→</i> App</b></div>' },
       { path: "/run", file: "kinetic-run.html", title: "Run Your City", desc: "12초 키네틱 타이포그래피. 도시를 깨워라부터 RUN YOUR CITY까지, 모션 블러·줌 블러·RGB 분리 후처리가 들어갑니다.", thumb: '<div class="thumb t-run"><b>RUN YOUR<br><i>CITY.</i></b></div>' },
       { path: "/room", file: "room-3d.html", title: "Reading Nook 3D", desc: "곡면 책장과 창이 있는 3D 독서 공간. 20초 동안 낮→노을→밤, 시점 4개. 끌어서 돌리고, 물건을 누르면 다가갑니다.", thumb: '<div class="thumb t-room"><span class="wall"></span><span class="lamp"></span></div>' },
+      { path: "/namsan", file: "namsan-tower.html", title: "남산타워 짓기", desc: "남산 위에 타워가 지어지는 20초. 크레인과 함께 몸체가 오르고, 완공 후 아크샷과 드론샷으로 케이블카·도시·한강을 지나갑니다.", thumb: '<div class="thumb t-namsan"><span class="hill"></span><span class="tw"></span></div>' },
     ];
 
     const $ = (id) => document.getElementById(id);
