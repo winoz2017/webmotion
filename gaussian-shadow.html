@@ -36,8 +36,8 @@
     <canvas id="stage"></canvas>
     <div class="bar glass fade" id="bar">
       <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
-      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="26" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
-      <div class="time" id="time">00.00 / 26.00</div>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="34" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
+      <div class="time" id="time">00.00 / 34.00</div>
     </div>
   </div>
 
@@ -48,15 +48,15 @@
     import * as THREE from "three";
 
     /*
-      From a 10×10 Gaussian to removing a book's gutter shadow — 26 s, every frame a pure function of t.
-      PART 1 (0 – 13): a 10×10 image (bg 200, a vertical line of 40), the 3×3 kernel 1/16·[1 2 1; 2 4 2; 1 2 1],
+      From a 10×10 Gaussian to removing a book's gutter shadow — 34 s, every frame a pure function of t.
+      PART 1 (0 – 21): a 10×10 image (bg 200, a vertical line of 40), the 3×3 kernel 1/16·[1 2 1; 2 4 2; 1 2 1],
         the window parked at row 1 / col 4 (2720 / 16 = 170), then swept over every pixel (BORDER_REFLECT_101), row 4 compared.
-      PART 2 (13 – 26): a mock scan (bg 240, shadow 100, text 40 / 20) as a height field; threshold 128 fails on the shadow,
+      PART 2 (21 – 34): a mock scan (bg 240, shadow 100, text 40 / 20) as a height field; threshold 128 fails on the shadow,
         a wide Gaussian blur estimates the background, I ÷ B × 255 flattens it, threshold 128 again leaves only the text.
       All numbers are computed on the page. window.renderAt(t) · window.ready · ?t= · ?ui=0 · ?q= · ?ar=16:9 | 9:16
     */
 
-    const DURATION = 26, FPS = 60, ACCENT = "#ff8a4c";
+    const DURATION = 34, FPS = 60, ACCENT = "#ff8a4c";
     const params = new URLSearchParams(location.search);
     const CAPTURE = params.get("ui") === "0";
     const portrait = params.get("ar") ? params.get("ar") === "9:16" : innerHeight > innerWidth;
@@ -126,22 +126,27 @@
     const PROW = 45; // a row through the 3rd text line, for the brightness profile
 
     // ===================== timeline =====================
-    const T = { a1: 0, a2: 2.5, a3: 5, a4: 10, b1: 13, b2: 16, b3: 19, b4: 22, end: 26 };
-    const PARK = [1, 4], PARK_END = T.a3 + 2.4, SWEEP_END = T.a4 - 0.3;
+    const T = { a1: 0, a2: 2.5, a3: 5, a4: 18, b1: 21, b2: 24, b3: 27, b4: 30, end: 34 };
+    // step 03 pacing: park on (1, 4), glide to (0, 0), the first two rows slowly (one cell at a time), then the rest faster
+    const PARK = [1, 4], PARK_END = T.a3 + 2.4, SLOW_START = PARK_END + 0.6, SLOW_CELL = 0.3, SLOW_N = 20, SLOW_END = SLOW_START + SLOW_N * SLOW_CELL, SWEEP_END = T.a4 - 0.3;
+    const FAST_CELL = (SWEEP_END - SLOW_END) / (N * N - 1 - SLOW_N);
+    const rcOf = (i) => ({ r: Math.floor(i / N), c: i % N });
     function filterPos(t) { // continuous (r, c) of the 3×3 window
       if (t < PARK_END) return { r: PARK[0], c: PARK[1], idx: -1 };
-      const p = prog(t, PARK_END, SWEEP_END) * (N * N - 1), i = Math.floor(p), f = smooth(clamp((p - i) * 1.6)), a = Math.min(i, N * N - 1), b = Math.min(i + 1, N * N - 1);
-      const ra = Math.floor(a / N), ca = a % N, rb = Math.floor(b / N), cb = b % N;
-      return rb !== ra ? { r: f < 0.5 ? ra : rb, c: f < 0.5 ? ca : cb, idx: f < 0.5 ? a : b } : { r: ra, c: lerp(ca, cb, f), idx: f < 0.5 ? a : b };
+      if (t < SLOW_START) { const k = smooth(prog(t, PARK_END, SLOW_START)); return { r: lerp(PARK[0], 0, k), c: lerp(PARK[1], 0, k), idx: -1 }; }
+      const fast = t >= SLOW_END, p = fast ? Math.min(N * N - 1, SLOW_N + (t - SLOW_END) / FAST_CELL) : (t - SLOW_START) / SLOW_CELL;
+      const i = Math.min(Math.floor(p), N * N - 1), b = Math.min(i + 1, N * N - 1), f = smooth(clamp((p - i) / 0.35)); // glide in the first 35 % of a cell, then hold
+      const A = rcOf(i), Bc = rcOf(b);
+      return { r: lerp(A.r, Bc.r, f), c: lerp(A.c, Bc.c, f), idx: f > 0.5 ? b : i, fast, done: p >= N * N - 1 };
     }
 
     // ===================== PART 1 scene: two grids on the floor, a glass kernel, beams =====================
     const CELL = 1, GX = 6.2;
-    const cellPos = (gx, r, c) => V(gx + (c - (N - 1) / 2) * CELL, 0.16, (r - (N - 1) / 2) * CELL);
+    const cellPos = (gx, r, c) => V(gx + (c - (N - 1) / 2) * CELL, 0.2, (r - (N - 1) / 2) * CELL);
     function gridPlane(gx) {
       const cv = document.createElement("canvas"); cv.width = cv.height = 1000; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-      const base = new THREE.Mesh(new THREE.BoxGeometry(N * CELL + 0.5, 0.3, N * CELL + 0.5), new THREE.MeshStandardMaterial({ color: 0x1a1e33, roughness: 0.6 })); base.position.set(gx, 0, 0); base.receiveShadow = true; base.castShadow = true;
-      const pl = new THREE.Mesh(new THREE.PlaneGeometry(N * CELL, N * CELL), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 })); pl.rotation.x = -Math.PI / 2; pl.position.set(gx, 0.151, 0); pl.receiveShadow = true;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(N * CELL + 0.5, 0.3, N * CELL + 0.5), new THREE.MeshStandardMaterial({ color: 0x1a1e33, roughness: 0.6 })); base.position.set(gx, -0.04, 0); base.receiveShadow = false; base.castShadow = false; // the plane sits 0.08 above: no z-fighting, no shadow acne
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(N * CELL, N * CELL), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75 })); pl.rotation.x = -Math.PI / 2; pl.position.set(gx, 0.19, 0); pl.receiveShadow = true;
       const g = new THREE.Group(); g.add(base, pl); scene.add(g); return { g, cv, ctx: cv.getContext("2d"), tex };
     }
     const gIn = gridPlane(-GX), gOut = gridPlane(GX);
@@ -164,7 +169,7 @@
       for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
         const x = c * cs, y = r * cs; let v, show = 1;
         if (kind === "in") { v = IMG[r][c]; show = reveal(r, c); }
-        else { v = OUT[r][c]; const idx = r * N + c; show = t >= T.a4 ? 1 : fp.idx < 0 ? (r === PARK[0] && c === PARK[1] ? smooth(prog(t, T.a3 + 1.7, T.a3 + 2.0)) : 0) : idx <= fp.idx ? 1 : 0; }
+        else { v = OUT[r][c]; const idx = r * N + c; show = t >= T.a4 ? 1 : r === PARK[0] && c === PARK[1] ? smooth(prog(t, T.a3 + 1.7, T.a3 + 2.0)) : fp.idx < 0 ? 0 : idx <= fp.idx ? 1 : 0; }
         if (show <= 0) { g.fillStyle = "#151a33"; g.fillRect(x + 4, y + 4, cs - 8, cs - 8); g.fillStyle = "rgba(255,255,255,0.18)"; g.font = `500 30px ${MONO}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("·", x + cs / 2, y + cs / 2); continue; }
         g.globalAlpha = show; g.fillStyle = shadeOf(v); g.fillRect(x + 3, y + 3, cs - 6, cs - 6);
         g.fillStyle = v > 120 ? "#11131f" : "#ffffff"; g.font = `700 34px ${MONO}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(v), x + cs / 2, y + cs / 2 + 2);
@@ -248,14 +253,21 @@
     const pad = portrait ? 60 : 90;
     const RC = portrait ? { x: pad, y: 395, w: W - pad * 2 } : { x: W - pad - 660, y: 110, w: 660 };
     function rightCard(t, st, k, fp) {
-      const id = st[2].slice(-2), x = RC.x, y = RC.y, w = RC.w;
+      const id = st[2].slice(-2), x = RC.x, w = RC.w, y = id === "03" && !portrait ? H - 150 - (fp.fast ? 200 : 360) : RC.y; // step 03: bottom-right, so the output grid's top rows stay visible
       hg.save(); hg.globalAlpha = k;
       if (id === "02") {
         glassRect(x, y, w, 250, 24); txt("K =", x + 34, y + 140, `700 34px ${MONO}`); txt("1", x + 140, y + 112, `700 30px ${MONO}`, "#fff", "center"); hg.fillStyle = "#fff"; hg.fillRect(x + 118, y + 124, 44, 3); txt("16", x + 140, y + 164, `700 30px ${MONO}`, "#fff", "center");
         matrix(x + 200, y + 40, 56, KER, { fs: 26, color: "#ffd2b3" });
         txt("가운데 4 · 상하좌우 2 · 대각선 1", x + 400, y + 90, `600 22px ${SANS}`, "rgba(255,255,255,0.85)"); txt("→ 가까울수록 영향이 크다", x + 400, y + 128, `600 22px ${SANS}`, ACCENT);
       }
-      if (id === "03") {
+      if (id === "03" && fp.fast) {
+        const n = Math.min(N * N, fp.idx + 1); glassRect(x, y, w, 200, 24);
+        txt("나머지 칸도 같은 계산 반복", x + 30, y + 52, `700 26px ${SANS}`, "#7fd6ff");
+        txt(`${n} / ${N * N} 픽셀`, x + 30, y + 110, `800 40px ${MONO}`, "#fff");
+        hg.fillStyle = "rgba(255,255,255,0.12)"; hg.fillRect(x + 30, y + 140, w - 60, 14); hg.fillStyle = ACCENT; hg.fillRect(x + 30, y + 140, (w - 60) * (n / (N * N)), 14);
+        txt("항상 원본 값으로 계산 → 결과 격자에 채움", x + 30, y + 184, `600 21px ${SANS}`, "rgba(255,255,255,0.75)");
+      }
+      if (id === "03" && !fp.fast) {
         const r = Math.round(fp.r), c = Math.round(fp.c), wv = win(r, c), pr = wv.map((row, j) => row.map((v, i) => v * KER[j][i])), sum = pr.flat().reduce((a, b) => a + b, 0), cs = portrait ? 50 : 46;
         glassRect(x, y, w, 360, 24);
         txt(`행 ${r} · 열 ${c}`, x + 30, y + 46, `700 26px ${SANS}`, "#7fd6ff"); txt("선택 영역 × 가중치 = 곱", x + w - 30, y + 46, `500 20px ${SANS}`, "rgba(255,255,255,0.7)", "right");
@@ -394,7 +406,7 @@
       const kIn = smooth(prog(t, T.a2 + 0.2, T.a2 + 1.4)), kOut = 1 - smooth(prog(t, T.a4 + 0.2, T.a4 + 0.8));
       kernel.visible = kIn * kOut > 0.001;
       if (kernel.visible) { const c = cellPos(-GX, fp.r, fp.c); const home = V(-GX, 0, 0); const pos = t < T.a3 ? home.clone().lerp(c, smooth(prog(t, T.a3 - 1.0, T.a3))) : c;
-        kernel.position.set(pos.x, 0.16 + (1 - kIn) * 6 + (1 - kOut) * 4 + 0.05 * Math.sin(t * 3), pos.z); kernel.scale.setScalar(Math.max(0.001, kIn * kOut)); }
+        kernel.position.set(pos.x, 0.2 + (1 - kIn) * 6 + (1 - kOut) * 4 + 0.05 * Math.sin(t * 3), pos.z); kernel.scale.setScalar(Math.max(0.001, kIn * kOut)); }
       const bOn = t >= T.a3 + 0.6 && t < T.a4 + 0.2;
       beams.visible = bOn; outPulse.visible = bOn;
       if (bOn) {
@@ -454,7 +466,7 @@
     window.GAUSS = { center: OUT[1][4], row4: OUT[4].join(" "), falsePlain, falseNorm, missNorm };
     window.ready = (async () => {
       try { await Promise.race([Promise.all([document.fonts.load(`900 86px "Noto Sans KR"`, "흑백이미지가우시안필터이동과계산결과경계번진다책스캔가운데그림자큰블러배경추정나눗셈이진화글자만"), document.fonts.load(`700 28px "JetBrains Mono"`, "0123456789")]), new Promise((r) => setTimeout(r, 3500))]); } catch (e) { /* system fonts */ }
-      for (const wt of [1, 3, 6, 8, 11, 14, 17, 20, 23, 0]) renderAt(wt, false);
+      for (const wt of [1, 3, 6, 9, 15, 19, 22, 25, 28, 31, 0]) renderAt(wt, false);
     })();
 
     // ---------- playback, time bar, swipe / pinch (an offset on top of the t camera) ----------
@@ -463,7 +475,7 @@
     const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob"), timeEl = document.getElementById("time");
     const playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
     if (CAPTURE) bar.style.display = "none";
-    const SEGMENTS = [["10×10", 0, 2.5], ["3×3 필터", 2.5, 5], ["이동·계산", 5, 10], ["결과", 10, 13], ["그림자", 13, 16], ["배경 추정", 16, 19], ["나눗셈", 19, 22], ["이진화", 22, 26]];
+    const SEGMENTS = [["10×10", 0, 2.5], ["3×3 필터", 2.5, 5], ["이동·계산", 5, 18], ["결과", 18, 21], ["그림자", 21, 24], ["배경 추정", 24, 27], ["나눗셈", 27, 30], ["이진화", 30, 34]];
     document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
     const segEls = [...document.querySelectorAll(".seg")];
     function updateBar(t) {
