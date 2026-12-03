@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gaussian Filter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Noto+Sans+KR:wght@500;700;900&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <style>
+    :root { --glass: linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.06)); --rim: rgba(255, 255, 255, 0.38); --accent: #ff8a4c; }
+    html, body { margin: 0; height: 100%; background: #0b1020; overflow: hidden; font-family: Inter, "Noto Sans KR", -apple-system, system-ui, sans-serif; color: #fff; }
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    #stage { width: 100%; height: 100%; display: block; background: #3a5a8c; touch-action: none; cursor: grab; }
+    #stage.drag { cursor: grabbing; }
+    .glass { background: var(--glass); border: 1px solid var(--rim); backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%); box-shadow: 0 12px 40px rgba(0, 10, 30, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+    .fade { transition: opacity .35s, transform .35s; }
+    .fade.hide { opacity: 0; pointer-events: none; }
+    .bar { position: absolute; left: 50%; bottom: 3%; transform: translateX(-50%); width: min(88%, 1040px); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 9px 14px 9px 9px; border-radius: 20px; user-select: none; -webkit-user-select: none; }
+    .bar.hide { transform: translate(-50%, 8px); }
+    #playBtn { flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; cursor: pointer; color: #fff; background: var(--accent); display: grid; place-items: center; box-shadow: 0 4px 16px rgba(255, 138, 76, 0.45); }
+    #playBtn svg { width: 18px; height: 18px; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg { position: relative; height: 100%; border-radius: 9px; overflow: hidden; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); box-sizing: border-box; font: 600 11px/32px Inter, "Noto Sans KR", sans-serif; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.9); padding-left: 9px; white-space: nowrap; }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 138, 76, 0.55), rgba(255, 138, 76, 0.85)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 190, 150, 0.9); }
+    .knob { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px #fff; pointer-events: none; }
+    .time { flex: none; font: 500 13px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; min-width: 104px; text-align: right; }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 11px; } .bar { gap: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage"></canvas>
+    <div class="bar glass fade" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="20" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
+      <div class="time" id="time">00.00 / 20.00</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      Gaussian filter, explained — 20 s, every frame a pure function of t.
+        0 – 4 s    an image is a grid of numbers: brightness shown as height, with noise
+        4 – 8 s    the Gaussian G(x, y) = 1/(2πσ²)·e^(−(x²+y²)/(2σ²)) as a surface; σ changes its width (and height: volume stays 1)
+        8 – 12 s   sampled into a 5×5 kernel (σ = 1, the classic /273 integer kernel), normalised to sum to 1
+        12 – 16.5  convolution: the kernel window scans the image, each output = Σ pixel × weight; scanned cells smooth out
+        16.5 – 20  before / after and the OpenCV call cv2.GaussianBlur(img, (5, 5), 1.0)
+      The blurred image is really computed here (5×5 kernel, BORDER_REFLECT_101 like OpenCV's default).
+      window.renderAt(t) · window.ready · ?t=13 hold · ?ui=0 capture · ?q=0.5 · ?ar=16:9 | 9:16
+    */
+
+    const DURATION = 20, FPS = 60, ACCENT = "#ff8a4c";
+    const params = new URLSearchParams(location.search);
+    const CAPTURE = params.get("ui") === "0";
+    const portrait = params.get("ar") ? params.get("ar") === "9:16" : innerHeight > innerWidth;
+    const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080;
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+    const SANS = '"Noto Sans KR", Inter, -apple-system, system-ui, sans-serif';
+    const MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
+
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    const frameEl = document.getElementById("frame");
+    function fitFrame() { const s = Math.min(innerWidth / W, innerHeight / H); frameEl.style.width = `${W * s}px`; frameEl.style.height = `${H * s}px`; }
+    fitFrame(); addEventListener("resize", fitFrame);
+
+    // ---------- renderer ----------
+    const canvas = document.getElementById("stage"); canvas.width = RW; canvas.height = RH;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(1); renderer.setSize(RW, RH, false);
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 });
+    const bloomLevels = [2, 4, 8].map((d) => ({ a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }), b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }) }));
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(portrait ? 50 : 34, W / H, 0.1, 500);
+
+    // dark studio with a soft blue-violet gradient
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying vec3 vD; void main(){ float y = vD.y; vec3 c = mix(vec3(0.035, 0.04, 0.075), vec3(0.09, 0.1, 0.2), smoothstep(-0.3, 0.6, y)); c += vec3(0.25, 0.12, 0.35) * exp((dot(vD, normalize(vec3(0.6, 0.3, -0.7))) - 1.0) * 3.0) * 0.5; gl_FragColor = vec4(c, 1.0); }` }));
+    scene.add(sky);
+    scene.environment = (() => { const pm = new THREE.PMREMGenerator(renderer), env = new THREE.Scene(); env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`, fragmentShader: `varying vec3 vD; void main(){ float y = vD.y * 0.5 + 0.5; gl_FragColor = vec4(mix(vec3(0.08,0.09,0.15), vec3(0.9,0.95,1.1), smoothstep(0.35, 1.0, y)), 1.0); }` }))); return pm.fromScene(env, 0.04).texture; })();
+    scene.add(new THREE.HemisphereLight(0xc8d4ff, 0x20182a, 0.9));
+    const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(-14, 26, 18); key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 90 });
+    scene.add(key, key.target);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x0f1220, roughness: 0.9 })); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.02; floor.receiveShadow = true; scene.add(floor);
+    const gridHelper = new THREE.GridHelper(120, 60, 0x2b3150, 0x1a1f36); gridHelper.position.y = -0.01; scene.add(gridHelper);
+
+    // ---------- the image: a small synthetic picture with noise, and its real Gaussian blur ----------
+    const N = 24, CELL = 0.7, HMAX = 4.2;
+    const IMG_X = -9.5, KER_X = 12; // where the image grid and the kernel stand
+    const img = new Float32Array(N * N);
+    {
+      const r = seeded(31);
+      for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        let v = 0.18 + 0.25 * (x / (N - 1));                                     // a gentle gradient
+        if (x >= 4 && x <= 10 && y >= 5 && y <= 12) v = 0.85;                      // a bright square (hard edges)
+        const d = Math.hypot(x - 16, y - 15); if (d < 4.6) v = 0.7 + 0.2 * (1 - d / 4.6); // a disc
+        if (y >= 19 && x <= 9) v = 0.08;                                            // a dark band
+        v += (r() - 0.5) * 0.22;                                                    // sensor noise
+        if (r() < 0.035) v = r() < 0.5 ? 0.98 : 0.02;                               // a few salt & pepper pixels
+        img[y * N + x] = clamp(v, 0, 1);
+      }
+    }
+    const K_INT = [[1, 4, 7, 4, 1], [4, 16, 26, 16, 4], [7, 26, 41, 26, 7], [4, 16, 26, 16, 4], [1, 4, 7, 4, 1]]; // 5×5, σ ≈ 1, sum 273
+    const K = K_INT.map((row) => row.map((v) => v / 273));
+    const reflect101 = (i) => (i < 0 ? -i : i >= N ? 2 * N - 2 - i : i); // OpenCV's default border
+    const out = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) s += img[reflect101(y + j) * N + reflect101(x + i)] * K[j + 2][i + 2]; out[y * N + x] = s; }
+
+    // pixel columns: one instanced mesh for the working image, one for the "before" copy shown at the end
+    const colGeo = new THREE.BoxGeometry(CELL * 0.9, 1, CELL * 0.9); colGeo.translate(0, 0.5, 0);
+    const colMat = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.1 });
+    const cols = new THREE.InstancedMesh(colGeo, colMat, N * N); cols.castShadow = cols.receiveShadow = true; scene.add(cols);
+    const before = new THREE.InstancedMesh(colGeo, colMat.clone(), N * N); before.castShadow = true; scene.add(before);
+    const cellPos = (x, y, ox) => V(ox + (x - (N - 1) / 2) * CELL, 0, (y - (N - 1) / 2) * CELL);
+    const shade = (v, c) => c.setRGB(0.12 + 0.88 * v, 0.14 + 0.86 * v, 0.2 + 0.8 * v);
+
+    // ---------- the Gaussian surface ----------
+    const SURF_R = 3.2, SURF_SEG = 64, ZS = 26; // kernel units (one unit = one pixel), height scale
+    const surfGeo = new THREE.PlaneGeometry(SURF_R * 2, SURF_R * 2, SURF_SEG, SURF_SEG); surfGeo.rotateX(-Math.PI / 2);
+    const surfBase = surfGeo.attributes.position.array.slice();
+    surfGeo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(surfGeo.attributes.position.count * 3), 3));
+    const surfMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05, side: THREE.DoubleSide, transparent: true });
+    const surf = new THREE.Mesh(surfGeo, surfMat); surf.castShadow = true; scene.add(surf);
+    const wire = new THREE.LineSegments(new THREE.WireframeGeometry(surfGeo), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 })); scene.add(wire);
+    const KSCALE = 1.5; // kernel / surface footprint in world units per pixel
+    surf.position.x = wire.position.x = KER_X; surf.scale.set(KSCALE, 1, KSCALE); wire.scale.copy(surf.scale);
+    const gauss = (x, y, s) => Math.exp(-(x * x + y * y) / (2 * s * s)) / (2 * Math.PI * s * s);
+    const heat = (k, c) => { // dark violet → magenta → orange → warm white
+      const stops = [[0, [0.18, 0.12, 0.45]], [0.35, [0.75, 0.2, 0.7]], [0.7, [1.0, 0.55, 0.25]], [1, [1.0, 0.93, 0.75]]];
+      let i = 0; while (i < stops.length - 2 && k > stops[i + 1][0]) i++;
+      const [a, A] = stops[i], [b, B] = stops[i + 1], f = clamp((k - a) / (b - a));
+      return c.setRGB(lerp(A[0], B[0], f), lerp(A[1], B[1], f), lerp(A[2], B[2], f));
+    };
+
+    // ---------- the 5×5 kernel as bars ----------
+    const barGeo = new THREE.BoxGeometry(KSCALE * 0.82, 1, KSCALE * 0.82); barGeo.translate(0, 0.5, 0);
+    const bars = new THREE.InstancedMesh(barGeo, new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.1, emissive: 0xffffff, emissiveIntensity: 0 }), 25);
+    bars.castShadow = true; scene.add(bars);
+    // the sliding window over the image: a glass frame of 5×5 cells
+    const winGroup = new THREE.Group(); scene.add(winGroup);
+    const glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.25, thickness: 0.2, ior: 1.4, transparent: true, opacity: 1, envMapIntensity: 1.2 });
+    const winPlate = new THREE.Mesh(new THREE.BoxGeometry(CELL * 5, 0.08, CELL * 5), glass); winGroup.add(winPlate);
+    const winEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(CELL * 5, 0.08, CELL * 5)), new THREE.LineBasicMaterial({ color: 0xffb27a })); winGroup.add(winEdge);
+    { const fm = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.1, 0.45), toneMapped: false }), L = CELL * 5;
+      for (const [w, d, x, z] of [[L + 0.12, 0.08, 0, L / 2], [L + 0.12, 0.08, 0, -L / 2], [0.08, L, L / 2, 0], [0.08, L, -L / 2, 0]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), fm); b.position.set(x, 0.05, z); winGroup.add(b); } }
+    winPlate.material = new THREE.MeshStandardMaterial({ color: 0xffd2b3, transparent: true, opacity: 0.22, roughness: 0.2, depthWrite: false });
+    const winBars = new THREE.InstancedMesh(new THREE.BoxGeometry(CELL * 0.6, 1, CELL * 0.6).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false, transparent: true, opacity: 0.85 }), 25); winGroup.add(winBars);
+    const guide = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1, 6).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.1, 0.45), toneMapped: false })); scene.add(guide);
+    const probe = new THREE.Mesh(new THREE.BoxGeometry(CELL * 0.98, 0.06, CELL * 0.98), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.2, 0.5), toneMapped: false, transparent: true })); scene.add(probe);
+
+    // ---------- timeline ----------
+    const T = { s1: 0, s2: 4, s3: 8, s4: 12, s5: 16.5, end: 20 };
+    const sigmaAt = (t) => t < 5 ? 1.0 : t < 6.2 ? lerp(1.0, 0.55, smooth(prog(t, 5, 6.2))) : t < 7.2 ? lerp(0.55, 1.8, smooth(prog(t, 6.2, 7.2))) : lerp(1.8, 1.0, smooth(prog(t, 7.2, 8)));
+    const SCAN0 = 12.6, SCAN1 = 16.2;
+    const scanAt = (t) => prog(t, SCAN0, SCAN1) * N * N; // continuous raster position
+    function cellValue(i, t) { // what the working image shows at time t
+      const s = scanAt(t), k = clamp((s - i) / 14); // a short ease after the window passes
+      return lerp(img[i], out[i], smooth(k));
+    }
+
+    // ---------- camera ----------
+    const fitK = portrait ? 1.75 : 1;
+    const SHOTS = [
+      // targets sit to the right of the subject so it shows left of the card
+      [T.s1, { pos: V(IMG_X - 6, 18, 20), target: V(IMG_X + 4.5, 0.8, 0) }],
+      [T.s2, { pos: V(KER_X - 4, 11, 15), target: V(KER_X + 3.6, 2.2, 0) }],
+      [T.s3, { pos: V(KER_X - 1, 13, 13), target: V(KER_X + 3.4, 1.2, 0) }],
+      [T.s4, { pos: V(IMG_X, 17, 15), target: V(IMG_X + 5.5, 1.5, -0.5) }],
+      [T.s5, { pos: V(1.2, 34, 31), target: V(1.2, 5.5, -1.5) }],
+    ];
+    const winCenter = (t) => { const sc = clamp(scanAt(t), 0, N * N - 1), x = Math.floor(sc) % N, y = Math.floor(Math.floor(sc) / N); return cellPos(x, y, IMG_X); };
+    function shotCam(i, t) {
+      if (i === 3) { // follow the scanning window (rows change slowly, so this stays calm)
+        const rowY = clamp(scanAt(t) / N, 0, N - 1), tz = (rowY - (N - 1) / 2) * CELL, tg = V(IMG_X + 5.0, 1.5, tz + 1.2);
+        return { pos: tg.clone().add(V(-5.5, 17, 17).multiplyScalar(fitK)), target: tg };
+      }
+      const [t0, c] = SHOTS[i], d = t - t0; const off = c.pos.clone().sub(c.target).multiplyScalar(fitK).applyAxisAngle(V(0, 1, 0), Math.sin(d * 0.25) * 0.08 + d * 0.012); return { pos: c.target.clone().add(off), target: c.target.clone() }; }
+    function autoCam(t) {
+      let i = 0; while (i < SHOTS.length - 1 && t >= SHOTS[i + 1][0]) i++;
+      const c = shotCam(i, t);
+      if (i > 0 && t < SHOTS[i][0] + 0.8) { const p = shotCam(i - 1, t), k = expoInOut((t - SHOTS[i][0]) / 0.8); return { pos: p.pos.lerp(c.pos, k), target: p.target.lerp(c.target, k) }; }
+      return c;
+    }
+    const user = { yaw: 0, pitch: 0, zoom: 1, vyaw: 0, vpitch: 0, returning: false };
+    const NO_USER = { yaw: 0, pitch: 0, zoom: 1 };
+    function placeCamera(c, u) {
+      const sph = new THREE.Spherical().setFromVector3(c.pos.clone().sub(c.target));
+      sph.theta += u.yaw; sph.phi = clamp(sph.phi - u.pitch, 0.1, 1.45); sph.radius *= u.zoom;
+      camera.position.copy(c.target).add(new THREE.Vector3().setFromSpherical(sph)); camera.lookAt(c.target);
+    }
+
+    // ---------- HUD ----------
+    const hud = document.createElement("canvas"); hud.width = W; hud.height = H;
+    const hg = hud.getContext("2d"), hudTex = new THREE.CanvasTexture(hud);
+    const STEPS = [
+      [T.s1, T.s2, "STEP 01", "이미지 = 숫자 격자", "픽셀 밝기(0~1)를 높이로 · 노이즈가 섞인 이미지"],
+      [T.s2, T.s3, "STEP 02", "가우시안 함수", "가운데가 가장 크고 멀어질수록 작아지는 종 모양"],
+      [T.s3, T.s4, "STEP 03", "커널로 만들기", "5×5 칸에서 값을 뽑고 합이 1이 되게 정규화"],
+      [T.s4, T.s5, "STEP 04", "합성곱 (Convolution)", "창을 옮기며 픽셀 × 가중치를 모두 더해 새 값"],
+      [T.s5, T.end, "STEP 05", "결과", "노이즈는 줄고 경계는 부드러워짐"],
+    ];
+    function glassRect(x, y, w, h, r) {
+      hg.beginPath(); hg.roundRect(x, y, w, h, r); hg.fillStyle = "rgba(12,14,32,0.72)"; hg.fill();
+      const sh = hg.createLinearGradient(0, y, 0, y + h); sh.addColorStop(0, "rgba(255,255,255,0.16)"); sh.addColorStop(0.5, "rgba(255,255,255,0.02)"); hg.fillStyle = sh; hg.fill();
+      hg.lineWidth = 2; hg.strokeStyle = "rgba(255,255,255,0.55)"; hg.stroke();
+    }
+    const txt = (s, x, y, font, color = "#fff", align = "left", ls = "0px") => { hg.font = font; hg.fillStyle = color; hg.textAlign = align; hg.letterSpacing = ls; hg.fillText(s, x, y); };
+    const fade = (t, a, b, d = 0.4) => easeOutExpo(prog(t, a, a + d)) * (1 - prog(t, b - 0.3, b));
+    function drawHud(t, live) {
+      hg.clearRect(0, 0, W, H);
+      const pad = portrait ? 60 : 90;
+      const scrim = hg.createRadialGradient(pad + 200, portrait ? 270 : 230, 0, pad + 200, portrait ? 270 : 230, portrait ? 560 : 620);
+      scrim.addColorStop(0, "rgba(6,8,20,0.7)"); scrim.addColorStop(1, "rgba(6,8,20,0)"); hg.fillStyle = scrim; hg.fillRect(0, 0, W, H);
+      // step title
+      const st = STEPS.find(([a, b]) => t >= a && t < b) || STEPS[STEPS.length - 1], k = fade(t, st[0], st[1] + (st[1] === T.end ? 1 : 0));
+      hg.save(); hg.globalAlpha = k; hg.translate(-(1 - k) * 50, 0);
+      txt(st[2], pad, portrait ? 190 : 150, `700 ${portrait ? 30 : 32}px Inter, sans-serif`, ACCENT, "left", "8px");
+      txt(st[3], pad - 3, portrait ? 290 : 250, `900 ${portrait ? 82 : 92}px ${SANS}`, "#fff", "left", "-2px");
+      txt(st[4], pad, portrait ? 345 : 302, `500 ${portrait ? 30 : 30}px ${SANS}`, "rgba(255,255,255,0.82)");
+      hg.restore();
+      // right-hand card per step
+      const cw = portrait ? W - pad * 2 : 640, cx = portrait ? pad : W - pad - cw, cy = portrait ? H - 640 : 130;
+      // STEP 01: a 5×5 patch of the image as numbers
+      let a = fade(t, 1.2, T.s2);
+      if (a > 0) {
+        hg.save(); hg.globalAlpha = a; glassRect(cx, cy, cw, 400, 30);
+        txt("img[5:10, 2:7]  (밝기 값)", cx + 34, cy + 58, `600 26px ${SANS}`, "rgba(255,255,255,0.85)");
+        for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) { const v = img[(5 + j) * N + (2 + i)]; txt(v.toFixed(2), cx + 70 + i * 112, cy + 120 + j * 56, `500 30px ${MONO}`, v > 0.6 ? "#fff" : "rgba(255,255,255,0.6)"); }
+        hg.restore();
+      }
+      // STEP 02: the formula and σ
+      a = fade(t, T.s2 + 0.3, T.s3);
+      if (a > 0) {
+        const s = sigmaAt(t);
+        hg.save(); hg.globalAlpha = a; glassRect(cx, cy, cw, 300, 30);
+        let x = cx + 34; const y = cy + 120;
+        txt("G(x, y) =", x, y, `600 44px ${MONO}`); x += 230;
+        txt("1", x + 50, y - 34, `600 34px ${MONO}`, "#fff", "center"); hg.fillStyle = "#fff"; hg.fillRect(x, y - 22, 100, 3); txt("2πσ²", x + 50, y + 18, `600 34px ${MONO}`, "#fff", "center"); x += 120;
+        txt("· e", x, y, `600 44px ${MONO}`); x += 78;
+        txt("−(x²+y²) / 2σ²", x, y - 30, `600 26px ${MONO}`, "#ffc6a6");
+        hg.fillStyle = "rgba(255,255,255,0.15)"; hg.fillRect(cx + 34, cy + 170, cw - 68, 2);
+        txt("σ =", cx + 34, cy + 236, `600 40px ${MONO}`, "rgba(255,255,255,0.8)");
+        txt(s.toFixed(2), cx + 130, cy + 236, `800 52px ${MONO}`, ACCENT);
+        txt(s < 0.9 ? "좁고 높게" : s > 1.2 ? "넓고 낮게" : "기준", cx + 300, cy + 232, `700 34px ${SANS}`, "#fff");
+        txt("면적(합)은 항상 1", cx + 300, cy + 272, `500 24px ${SANS}`, "rgba(255,255,255,0.7)");
+        hg.restore();
+      }
+      // STEP 03: the kernel matrix
+      a = fade(t, T.s3 + 0.6, T.s4 + 0.6);
+      if (a > 0) {
+        hg.save(); hg.globalAlpha = a; glassRect(cx, cy, cw, 450, 30);
+        txt("1/273 ×", cx + 34, cy + 72, `700 34px ${MONO}`, ACCENT);
+        for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) {
+          const v = K_INT[j][i], show = prog(t, T.s3 + 0.9 + (Math.abs(i - 2) + Math.abs(j - 2)) * 0.18, T.s3 + 1.2 + (Math.abs(i - 2) + Math.abs(j - 2)) * 0.18);
+          hg.globalAlpha = a * show;
+          txt(String(v), cx + 110 + i * 104, cy + 140 + j * 58, `600 32px ${MONO}`, v >= 26 ? "#ffd2b3" : "#fff", "center");
+        }
+        hg.globalAlpha = a;
+        txt("합 = 273/273 = 1  →  밝기가 유지됨", cx + 34, cy + 430 - 22, `600 26px ${SANS}`, "rgba(255,255,255,0.85)");
+        hg.restore();
+      }
+      // STEP 04: the live sum for the cell under the window
+      a = fade(t, T.s4 + 0.6, T.s5);
+      if (a > 0 && live) {
+        hg.save(); hg.globalAlpha = a; glassRect(cx, cy, cw, 330, 30);
+        txt(`출력[${live.y}, ${live.x}] = Σ 픽셀 × 가중치`, cx + 34, cy + 64, `600 28px ${SANS}`, "rgba(255,255,255,0.9)");
+        const terms = live.terms.slice(0, 3).map(([p, w]) => `${p.toFixed(2)}×${w}`).join(" + ");
+        txt(`(${terms} + … ) / 273`, cx + 34, cy + 130, `500 26px ${MONO}`, "rgba(255,255,255,0.8)");
+        txt("원래", cx + 34, cy + 214, `600 28px ${SANS}`, "rgba(255,255,255,0.7)"); txt(live.before.toFixed(3), cx + 34, cy + 274, `800 54px ${MONO}`, "#fff");
+        txt("→", cx + 260, cy + 268, `700 50px ${MONO}`, ACCENT);
+        txt("결과", cx + 340, cy + 214, `600 28px ${SANS}`, "rgba(255,255,255,0.7)"); txt(live.after.toFixed(3), cx + 340, cy + 274, `800 54px ${MONO}`, ACCENT);
+        hg.restore();
+      }
+      // STEP 05: the OpenCV call and the takeaways
+      a = fade(t, T.s5 + 0.6, T.end + 1);
+      if (a > 0) {
+        hg.save(); hg.globalAlpha = a; glassRect(cx, cy, cw, 420, 30);
+        hg.beginPath(); hg.roundRect(cx + 26, cy + 30, cw - 52, 150, 18); hg.fillStyle = "rgba(0,0,0,0.35)"; hg.fill();
+        txt("import cv2", cx + 52, cy + 78, `500 28px ${MONO}`, "#c792ea");
+        txt("dst = cv2.GaussianBlur(", cx + 52, cy + 122, `500 28px ${MONO}`, "#fff");
+        txt("    img, (5, 5), sigmaX=1.0)", cx + 52, cy + 160, `500 28px ${MONO}`, "#ffd2b3");
+        const pts = ["ksize (5, 5): 홀수 크기 커널", "σ ↑ → 더 넓게 섞여 더 흐려짐", "잡음 제거, 경계·디테일은 부드러워짐", "가장자리는 BORDER_REFLECT_101 로 채움"];
+        pts.forEach((p, i) => { hg.globalAlpha = a * prog(t, T.s5 + 1 + i * 0.35, T.s5 + 1.4 + i * 0.35); hg.fillStyle = ACCENT; hg.beginPath(); hg.arc(cx + 46, cy + 228 + i * 54, 6, 0, 7); hg.fill(); txt(p, cx + 66, cy + 238 + i * 54, `500 28px ${SANS}`); });
+        hg.restore();
+        // labels over the two grids
+        const lab = (wp, s, c2) => { const p = wp.clone().project(camera); if (p.z > 1) return; const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H; hg.globalAlpha = a; hg.beginPath(); hg.roundRect(x - 120, y - 30, 240, 54, 27); hg.fillStyle = c2; hg.fill(); txt(s, x, y + 9, `700 28px ${SANS}`, "#fff", "center"); };
+        lab(V(KER_X, 0, N * CELL / 2 + 0.6), "원본", "rgba(120,130,170,0.75)");
+        lab(V(IMG_X, 0, N * CELL / 2 + 0.6), "GaussianBlur", "rgba(255,138,76,0.85)");
+        hg.globalAlpha = 1;
+      }
+      hudTex.needsUpdate = true;
+    }
+
+    // ---------- post ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), quadScene = new THREE.Scene(); quadScene.add(quad);
+    const vs = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const brightMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b)); gl_FragColor = vec4(c * smoothstep(1.1, 2.0, l), 1.0); }` });
+    const blurMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv; void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+        c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+        c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703; gl_FragColor = vec4(c, 1.0); }` });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: vs, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: { tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) }, uCA: { value: 0.0014 } },
+      vertexShader: vs,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uSeed, uCA; uniform vec2 uRes; varying vec2 vUv;
+        vec3 neutral(vec3 c){ const float start = 0.76, desat = 0.15; float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c; const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g); }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec2 d = vUv - 0.5; float r2 = dot(d, d); vec2 off = d * uCA * (0.4 + 3.0 * r2);
+          vec3 c = vec3(texture2D(tHdr, vUv + off).r, texture2D(tHdr, vUv).g, texture2D(tHdr, vUv - off).b);
+          c += (texture2D(tB0, vUv).rgb * 0.55 + texture2D(tB1, vUv).rgb * 0.4 + texture2D(tB2, vUv).rgb * 0.35) * 0.5;
+          c = toSRGB(neutral(c));
+          vec4 h = texture2D(tHud, vUv); c = mix(c, h.rgb, h.a);       // canvas colours are not premultiplied
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.2), 0.4);
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.035;
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    const pass = (mat, target) => { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); };
+
+    // ---------- one frame ----------
+    const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), c3 = new THREE.Color();
+    function renderAt(tIn, withUser = !CAPTURE) {
+      const t = clamp(tIn, 0, DURATION);
+      // image columns: rise in at the start, smooth out behind the scan window
+      const rise = (i) => { const x = i % N, y = Math.floor(i / N); return easeOutExpo(prog(t, 0.2 + (x + y) * 0.025, 0.7 + (x + y) * 0.025)); };
+      for (let i = 0; i < N * N; i++) {
+        const x = i % N, y = Math.floor(i / N), v = cellValue(i, t), r = rise(i);
+        m4.compose(cellPos(x, y, IMG_X), qq.set(0, 0, 0, 1), V(1, Math.max(0.02, 0.05 + v * HMAX * r), 1)); cols.setMatrixAt(i, m4);
+        cols.setColorAt(i, shade(v, c3));
+      }
+      cols.instanceMatrix.needsUpdate = true; cols.instanceColor.needsUpdate = true;
+      // the "before" copy appears on the right at the end
+      const bk = smooth(prog(t, T.s5, T.s5 + 1.0));
+      before.visible = bk > 0.001;
+      if (before.visible) {
+        for (let i = 0; i < N * N; i++) { const x = i % N, y = Math.floor(i / N); m4.compose(cellPos(x, y, KER_X), qq.set(0, 0, 0, 1), V(1, Math.max(0.02, (0.05 + img[i] * HMAX) * easeOutExpo(prog(bk, (x + y) / (2 * N) * 0.6, (x + y) / (2 * N) * 0.6 + 0.4))), 1)); before.setMatrixAt(i, m4); before.setColorAt(i, shade(img[i], c3)); }
+        before.instanceMatrix.needsUpdate = true; before.instanceColor.needsUpdate = true;
+      }
+      // Gaussian surface (STEP 02), sinking into bars (STEP 03)
+      const s = sigmaAt(t), surfIn = smooth(prog(t, T.s2, T.s2 + 0.8)), surfOut = smooth(prog(t, T.s3 + 0.4, T.s3 + 1.6));
+      const sv = surfIn * (1 - surfOut);
+      surf.visible = wire.visible = sv > 0.001;
+      if (surf.visible) {
+        const p = surfGeo.attributes.position, cc = surfGeo.attributes.color, peak = gauss(0, 0, 0.55);
+        for (let i = 0; i < p.count; i++) { const x = surfBase[i * 3], z = surfBase[i * 3 + 2], g = gauss(x, z, s); p.setY(i, g * ZS * surfIn); heat(clamp(g / peak * 1.6), c3); cc.setXYZ(i, c3.r, c3.g, c3.b); }
+        p.needsUpdate = true; cc.needsUpdate = true; surfGeo.computeVertexNormals();
+        wire.geometry.dispose(); wire.geometry = new THREE.WireframeGeometry(surfGeo);
+        surfMat.opacity = 1 - surfOut; wire.material.opacity = 0.18 * (1 - surfOut);
+      }
+      // kernel bars rise where the surface was sampled (STEP 03) and leave for the scan
+      const barIn = smooth(prog(t, T.s3 + 0.3, T.s3 + 1.4)), barOut = smooth(prog(t, T.s4 + 0.2, T.s4 + 1.0));
+      bars.visible = barIn > 0.001 && barOut < 0.999;
+      for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) {
+        const w = K[j][i], d = Math.abs(i - 2) + Math.abs(j - 2), k = easeOutExpo(prog(barIn, d * 0.1, d * 0.1 + 0.6)) * (1 - barOut);
+        m4.compose(V(KER_X + (i - 2) * KSCALE, 0, (j - 2) * KSCALE), qq.set(0, 0, 0, 1), V(1, Math.max(0.01, w * ZS * k), 1)); bars.setMatrixAt(j * 5 + i, m4);
+        bars.setColorAt(j * 5 + i, heat(clamp(w / K[2][2]), c3));
+      }
+      bars.instanceMatrix.needsUpdate = true; bars.instanceColor.needsUpdate = true;
+      bars.material.emissiveIntensity = 0.15;
+      // the scanning window (STEP 04)
+      const winK = smooth(prog(t, T.s4 + 0.3, T.s4 + 0.9)) * (1 - smooth(prog(t, SCAN1 + 0.1, SCAN1 + 0.6)));
+      winGroup.visible = probe.visible = guide.visible = winK > 0.001;
+      let live = null;
+      if (winGroup.visible) {
+        const sc = Math.min(N * N - 1, Math.floor(scanAt(t))), cx = sc % N, cy = Math.floor(sc / N), frac = scanAt(t) - Math.floor(scanAt(t));
+        const pA = cellPos(cx, cy, IMG_X), pB = cellPos(Math.min(N - 1, cx + 1), cy, IMG_X), pos = pA.clone().lerp(pB, cx < N - 1 ? smooth(frac) : 0);
+        const topH = 0.05 + HMAX + 0.6;
+        winGroup.position.set(pos.x, topH + (1 - winK) * 3, pos.z); winGroup.scale.setScalar(Math.max(0.001, winK));
+        for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) { m4.compose(V((i - 2) * CELL, 0.04, (j - 2) * CELL), qq.set(0, 0, 0, 1), V(1, K[j][i] * 9, 1)); winBars.setMatrixAt(j * 5 + i, m4); }
+        winBars.instanceMatrix.needsUpdate = true;
+        probe.position.set(pA.x, 0.05 + cellValue(sc, t) * HMAX + 0.05, pA.z); probe.material.opacity = winK;
+        guide.position.copy(probe.position); guide.scale.set(1, Math.max(0.01, topH - probe.position.y), 1);
+        const terms = []; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) terms.push([img[reflect101(cy + j) * N + reflect101(cx + i)], K_INT[j + 2][i + 2]]);
+        live = { x: cx, y: cy, before: img[sc], after: out[sc], terms: [terms[12], terms[7], terms[11]] };
+      }
+      const cam = autoCam(t);
+      placeCamera(cam, withUser ? user : NO_USER);
+      camera.updateMatrixWorld();
+      sky.position.copy(camera.position);
+      drawHud(t, live);
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
+      bloomLevels.forEach((lv, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = bloomLevels[i - 1].a.texture; pass(copyMat, lv.a); }
+        blurMat.uniforms.tSrc.value = lv.a.texture; blurMat.uniforms.uDir.value.set(1 / lv.a.width, 0); pass(blurMat, lv.b);
+        blurMat.uniforms.tSrc.value = lv.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / lv.a.height); pass(blurMat, lv.a);
+      });
+      const u = finalMat.uniforms;
+      u.tHdr.value = hdrRT.texture; u.tB0.value = bloomLevels[0].a.texture; u.tB1.value = bloomLevels[1].a.texture; u.tB2.value = bloomLevels[2].a.texture;
+      u.uSeed.value = (Math.round(t * FPS) * 7.13) % 1000;
+      pass(finalMat, null);
+    }
+
+    window.renderAt = (t) => renderAt(t, false);
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try { await Promise.race([Promise.all([document.fonts.load(`900 92px "Noto Sans KR"`, "이미지숫자격자가우시안함수커널로만들기합성곱결과"), document.fonts.load(`600 30px "JetBrains Mono"`), document.fonts.load(`700 32px Inter`)]), new Promise((r) => setTimeout(r, 3500))]); } catch (e) { /* system fonts */ }
+      for (const wt of [1, 5, 9, 13, 17, 19, 0]) renderAt(wt, false);
+    })();
+
+    // ---------- playback, time bar, swipe / pinch (an offset on top of the t camera) ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob"), timeEl = document.getElementById("time");
+    const playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
+    if (CAPTURE) bar.style.display = "none";
+    const SEGMENTS = [["이미지", 0, 4], ["가우시안", 4, 8], ["커널", 8, 12], ["합성곱", 12, 16.5], ["결과", 16.5, 20]];
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`; track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => { segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`; segEls[i].classList.toggle("on", t >= a && t < b); });
+      const r = track.getBoundingClientRect(), idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - 3 * (SEGMENTS.length - 1)) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) { playing = v; playBtn.setAttribute("aria-label", v ? "Pause" : "Play"); playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>'; wake(); }
+    const draw = () => { renderAt(clockT); updateBar(clockT); };
+    function seek(t) { clockT = clamp(t, 0, DURATION); draw(); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (e) => { track.setPointerCapture(e.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(e.clientX)); });
+    track.addEventListener("pointermove", (e) => { if (scrubbing) seek(timeFromX(e.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub); track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (e) => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); setPlaying(false); seek(clockT + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 1 / FPS)); } });
+    playBtn.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (e) => { if (e.target === track) return; if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); } });
+    const pointers = new Map(); let pinch = 0, lastTap = 0, downAt = null;
+    const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    const setZoom = (z) => { user.zoom = clamp(z, 0.5, 1.8); if (!playing) draw(); };
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(user.zoom * Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pointers.size === 2) pinch = span(); downAt = { x: e.clientX, y: e.clientY, time: performance.now() }; user.vyaw = user.vpitch = 0; user.returning = false; canvas.classList.add("drag"); });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId); if (!p) return;
+      if (pointers.size >= 2) { p.x = e.clientX; p.y = e.clientY; const d = span(); if (pinch > 0) setZoom(user.zoom * (pinch / d)); pinch = d; return; }
+      const k = 3 / canvas.getBoundingClientRect().height;
+      user.vyaw = -(e.clientX - p.x) * k; user.vpitch = (e.clientY - p.y) * k; user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.6, 0.6);
+      p.x = e.clientX; p.y = e.clientY; if (!playing) draw();
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; if (!pointers.size) canvas.classList.remove("drag");
+      if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8 && performance.now() - downAt.time < 300) {
+        const now = performance.now(); if (now - lastTap < 320) { user.returning = true; lastTap = 0; } else lastTap = now; // double tap: back to the t camera
+      }
+      downAt = null;
+    });
+    canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; canvas.classList.remove("drag"); });
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing && !pointers.size) bar.classList.add("hide"); }, 3000); }
+    ["pointermove", "pointerdown", "keydown", "wheel"].forEach((ev) => addEventListener(ev, wake, { passive: true }));
+
+    window.ready.then(() => {
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); } else wake();
+      if (CAPTURE) return;
+      const tick = (now) => {
+        const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
+        if (!pointers.size) { user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.6, 0.6); user.vyaw *= 0.93; user.vpitch *= 0.93; }
+        if (user.returning) { user.yaw *= 0.88; user.pitch *= 0.88; user.zoom += (1 - user.zoom) * 0.12; if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) < 0.002) { user.yaw = user.pitch = 0; user.zoom = 1; user.returning = false; } }
+        if (playing) clockT = (clockT + dt) % DURATION;
+        draw();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+  </script>
+</body>
+</html>
