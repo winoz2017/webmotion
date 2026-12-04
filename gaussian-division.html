@@ -122,7 +122,7 @@
 
     // ---------- dome: violet above, blue below, a warm glow on the left ----------
     const domeMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.42 } },
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.24 } },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `uniform float uGain; varying vec3 vD;
         vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
@@ -144,7 +144,7 @@
     {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
-      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 1.3; // glass reflects a brighter dome
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.95; // glass reflects a brighter dome
       envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
       scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
     }
@@ -374,7 +374,6 @@
       op(0, "=", V(1.7, 0.15, 0.3), 2.4);
       card(0, 2.75, 2.05, face("원본", "스캔 결과", () => IMG.origCv, ACCENT, 2.7), V(3.35, 0.15, 0), V(0.03, -0.12, 0), { delay: 2.3 });
       caption(0, "그림자는 글자와 종이를 같은 비율로 어둡게 만듭니다 — 같은 기준값으로는 나눌 수 없어요", -1.75, 3.6);
-      addBubbles(0, [[-5.4, -1.9, 0.6, 0.2], [5.3, 1.6, -0.6, 0.28], [5.4, -1.8, 0.4, 0.16]]);
       addBokeh(0, 11);
     }
 
@@ -407,7 +406,6 @@
         const j = k2At(s); K2.forEach((kk, i) => pill(g, 260 + i * 330, 22, 300, h - 44, i === j && s >= K2_AT[0], `${kk}×${kk}`));
       }, V(0.2, -1.65, 0.3));
       caption(1, "커널이 커질수록 글자는 흐려져 사라지고, 그림자의 밝기 변화만 남습니다", -2.3, 1.2);
-      addBubbles(1, [[-5.3, -1.3, 0.2, 0.22], [5.4, 2.0, -0.3, 0.2], [5.3, -1.6, 0.5, 0.2]]);
       addBokeh(1, 22);
     }
 
@@ -449,7 +447,6 @@
         g.strokeStyle = MINT; g.setLineDash([8, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + cw, cy); g.stroke(); g.setLineDash([]);
       }, V(2.15, -0.15, 0), V(0.03, -0.16, 0), { delay: 0.4 });
       caption(2, "커널을 키우면 블러 값이 종이 밝기 200에 가까워집니다 → 배경 추정에는 큰 커널", -2.3, 5.3);
-      addBubbles(2, [[-5.2, 1.4, -0.4, 0.2], [5.5, -1.7, 0.5, 0.26]]);
       addBokeh(2, 33);
     }
 
@@ -501,7 +498,6 @@
           g.restore();
         });
       }, V(0, -1.95, 0.1), V(0.02, 0, 0), { delay: 5.0, ppu: 200 });
-      addBubbles(3, [[-5.4, 1.7, -0.6, 0.2], [5.5, 1.8, -0.5, 0.16]]);
       addBokeh(3, 44);
     }
 
@@ -541,7 +537,6 @@
         line((x) => IMG.orig[y * IW + x], ACCENT, IW - 1); line((x) => IMG.blur[51][y * IW + x], MINT, IW - 1);
         if (k > 0) line((x) => Math.min(1.2, IMG.orig[y * IW + x] / IMG.blur[51][y * IW + x]) * 200, SKY, Math.floor(k * (IW - 1)));
       }, V(2.4, -1.65, 0.05), V(0.02, -0.06, 0), { delay: 1.8 });
-      addBubbles(4, [[-5.4, 1.6, -0.4, 0.18], [5.4, -1.9, 0.5, 0.22]]);
       addBokeh(4, 55);
     }
 
@@ -573,7 +568,6 @@
         });
       }, V(3.15, -0.2, 0), V(0.03, -0.14, 0), { delay: 1.6 });
       caption(5, "같은 비율로 어두워졌다면 나눗셈 결과는 같다 → 원본 ÷ 배경 ≈ (반사율 × 조명) ÷ 조명 = 반사율", -2.3, 3.4);
-      addBubbles(5, [[-5.3, 1.7, -0.4, 0.2], [5.4, 1.9, -0.5, 0.16]]);
       addBokeh(5, 66);
     }
 
@@ -602,7 +596,6 @@
         [0.1, 0.3, 0.5, 0.7, 1.0].forEach((v, i) => { const txt = v < thr; pill(g, 30 + i * 370, 18, 340, h - 36, txt, `${v}  ${txt ? "글자" : "배경"}`, { size: 38, color: "#ffffff" }); });
       }, V(0.15, -1.85, 0.3));
       caption(6, "너무 낮으면 획이 끊기고, 너무 높으면 종이 잡티까지 글자가 됩니다 → 0.45", -2.5, 4.4);
-      addBubbles(6, [[-5.4, 1.8, -0.6, 0.2], [5.5, -1.6, 0.4, 0.2]]);
       addBokeh(6, 77);
     }
 
@@ -624,7 +617,6 @@
         uses.forEach(([k, u], i) => { const a = easeOutExpo(prog(s, 2.3 + i * 0.15, 2.8 + i * 0.15)); if (a <= 0) return; const x = 40 + i * 258; text(g, `${k}×${k}`, x, 82, { size: 34, weight: 700, font: MONO, color: k === "51" || k === "101" ? MINT : "#fff", alpha: a }); text(g, u, x, 140, { size: 30, weight: 500, color: "rgba(255,255,255,0.8)", alpha: a }); });
         text(g, "크기는 해상도와 글자 크기에 따라 달라집니다 · 시그마는 범위 안의 영향력", w - 40, 196, { size: 26, weight: 500, color: "rgba(255,255,255,0.6)", align: "right", alpha: prog(s, 3.5, 4.0) });
       }, V(0, -1.75, 0.05), V(0.02, 0, 0), { delay: 2.0 });
-      addBubbles(7, [[-5.4, 1.9, -0.6, 0.18], [5.5, 1.9, -0.4, 0.22]]);
       addBokeh(7, 88);
     }
 
@@ -656,12 +648,18 @@
     }
     const MID = V(90, 0.4, -9);
     function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 7 + w * 0.6, MID.z + 37 + w * 3), look: V(MID.x, MID.y - 0.5, MID.z) }; }
-    const BOUNDS = SPANS.slice(0, -1).map(([, b]) => b), HALF = 0.4;
+    const BOUNDS = SPANS.slice(0, -1).map(([, b]) => b), HALF = 0.5;
     function blendCam(A, B, k) {
       const pos = A.pos.clone().lerp(B.pos, k), look = A.look.clone().lerp(B.look, k);
       const arc = Math.sin(Math.PI * k);
-      pos.y += arc * 0.9; pos.z += arc * 2.4; // pull back a little mid-flight
+      pos.y += arc * 1.6; pos.z += arc * 4.2; // pull back mid-flight
       return { pos, look };
+    }
+    // how hard the camera is moving right now (0 at rest, 1 mid-whip) and which way it rolls
+    function camFx(t) {
+      if (t >= 50.3 && t < 51.4) return { w: Math.pow(Math.sin(Math.PI * prog(t, 50.3, 51.4)), 2) * 0.8, dir: 1 };
+      for (let i = 0; i < BOUNDS.length; i++) { const b = BOUNDS[i]; if (t > b - HALF && t < b + HALF) return { w: Math.pow(Math.sin((Math.PI * (t - (b - HALF))) / (2 * HALF)), 2), dir: i % 2 ? 1 : -1 }; }
+      return { w: 0, dir: 1 };
     }
     function camAt(t) {
       if (t >= 50.3) return blendCam(sceneCam(7, 50.3), wideCam(prog(t, 51.4, 55)), expoInOut(prog(t, 50.3, 51.4)));
@@ -695,8 +693,6 @@
       const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.5 });
       const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.6 });
       const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
-      add(new THREE.SphereGeometry(0.75, 48, 32), sphereMat, 0.75, 14);
-      add(new THREE.TorusGeometry(0.7, 0.13, 24, 72), ringMat, 0.85, 10);
       add(new THREE.IcosahedronGeometry(0.6, 0), icoMat, 0.6, 10);
       const N = 90, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
       const cols = [[3.5, 1.6, 0.8], [2.4, 1.4, 4], [1.2, 2, 4], [3.5, 1.2, 2.2], [3, 3, 3]];
@@ -738,10 +734,10 @@
     const finalMat = new THREE.ShaderMaterial({
       uniforms: {
         tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex },
-        uBloom: { value: 0.5 }, uCA: { value: 0.0016 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) },
+        uBloom: { value: 0.5 }, uCA: { value: 0.0016 }, uZoom: { value: 0 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) },
       },
       vertexShader: fsVert,
-      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uBloom, uCA, uSeed; uniform vec2 uRes; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uBloom, uCA, uSeed, uZoom; uniform vec2 uRes; varying vec2 vUv;
         // Khronos PBR Neutral tone mapping
         vec3 neutral(vec3 c){
           const float start = 0.76, desat = 0.15;
@@ -755,9 +751,19 @@
         void main(){
           vec2 dir = vUv - 0.5; float r2 = dot(dir, dir);
           vec2 off = dir * uCA * (0.4 + 3.0 * r2);
-          vec3 c = vec3(texture2D(tHdr, vUv + off).r, texture2D(tHdr, vUv).g, texture2D(tHdr, vUv - off).b);  // chromatic aberration
-          vec3 bloom = texture2D(tB0, vUv).rgb * 0.55 + texture2D(tB1, vUv).rgb * 0.35 + texture2D(tB2, vUv).rgb * 0.3;
-          c += bloom * uBloom;
+          vec3 c = vec3(0.0), bloom = vec3(0.0);
+          // radial zoom blur + sideways smear while the camera whips between scenes (one tap when at rest)
+          int taps = uZoom > 0.01 ? 14 : 1;
+          for (int i = 0; i < 14; i++) {
+            if (i >= taps) break;
+            float f = float(i) / 13.0;
+            vec2 uv = 0.5 + dir * (1.0 - uZoom * 0.16 * f) - vec2(uZoom * 0.045 * f, 0.0);
+            c += vec3(texture2D(tHdr, uv + off).r, texture2D(tHdr, uv).g, texture2D(tHdr, uv - off).b);  // chromatic aberration
+            bloom += texture2D(tB0, uv).rgb * 0.55 + texture2D(tB1, uv).rgb * 0.35 + texture2D(tB2, uv).rgb * 0.3;
+          }
+          c /= float(taps); bloom /= float(taps);
+          c += bloom * (uBloom + uZoom * 0.6);
+          c += vec3(1.0, 0.55, 0.3) * pow(uZoom, 3.0) * 0.06 * (1.0 - smoothstep(0.0, 0.5, length(dir)));  // warm flash at the fastest point
           c = toSRGB(neutral(c));
           vec4 h = texture2D(tHud, vUv);
           c = mix(c, h.rgb, h.a);                         // camera-fixed overlay
@@ -812,6 +818,10 @@
       const t = clamp(tIn, 0, DURATION);
       const c = camAt(t);
       camera.position.copy(c.pos); look.copy(c.look); camera.lookAt(look);
+      const fx = camFx(t);
+      camera.rotateZ(fx.w * 0.14 * fx.dir);                         // banked roll through the whip
+      camera.fov = 40 + 12 * fx.w; camera.updateProjectionMatrix(); // FOV punch: the world stretches past
+      finalMat.uniforms.uZoom.value = fx.w; finalMat.uniforms.uCA.value = 0.0016 + 0.014 * fx.w;
       dome.position.copy(camera.position);
       const local = STARTS.map((s0) => t - s0); // each scene runs on its own clock
 
