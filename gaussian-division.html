@@ -52,12 +52,21 @@
       background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); pointer-events: none;
     }
     .time { flex: none; font: 500 14px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; font-variant-numeric: tabular-nums; min-width: 112px; text-align: right; }
+    .next { position: absolute; right: 4%; bottom: 13%; display: flex; align-items: center; gap: 10px; padding: 12px 20px 12px 16px; border-radius: 999px; color: #fff;
+      font: 600 15px/1 "Noto Sans KR", Inter, sans-serif; letter-spacing: 0.02em; cursor: pointer; user-select: none;
+      background: linear-gradient(145deg, rgba(255,255,255,0.18), rgba(255,255,255,0.06)); border: 1px solid rgba(255,255,255,0.4);
+      backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%); box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .35s, transform .35s; }
+    .next.show { opacity: 1; transform: none; pointer-events: auto; }
+    .next i { width: 10px; height: 10px; border-radius: 50%; background: #ff8a4c; box-shadow: 0 0 12px #ff8a4c; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 50% { transform: scale(1.6); opacity: 0.5; } }
     @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 12px; } .bar { gap: 8px; } }
   </style>
 </head>
 <body>
   <div id="frame">
     <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="next" id="next" role="button" tabindex="0"><i></i><span id="nextText">클릭하면 다음 장면으로</span></div>
     <div class="bar" id="bar">
       <button id="playBtn" type="button" aria-label="Pause">
         <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
@@ -122,7 +131,7 @@
 
     // ---------- dome: violet above, blue below, a warm glow on the left ----------
     const domeMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.24 } },
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.12 } },
       vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `uniform float uGain; varying vec3 vD;
         vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
@@ -144,7 +153,7 @@
     {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
-      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.95; // glass reflects a brighter dome
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.75; // glass reflects a brighter dome
       envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
       scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
     }
@@ -931,18 +940,38 @@
     let resume = false;
     track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
     track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
-    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); showHint(); };
     track.addEventListener("pointerup", endScrub);
     track.addEventListener("pointercancel", endScrub);
     track.addEventListener("keydown", (ev) => {
       if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / FPS)); }
       if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / FPS)); }
     });
-    playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.01) clockT = 0; setPlaying(!playing); });
-    canvas.addEventListener("click", () => setPlaying(!playing));
+    playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.03) clockT = 0; else if (atStop()) clockT += 0.04; setPlaying(!playing); showHint(); });
+    // presenter mode: playback stops when a scene has finished; a click (or Enter / PageDown / →) moves on
+    const STOPS_ON = params.get("stops") !== "0";
+    const STOPS = [...BOUNDS.map((b) => b - HALF - 0.02), 50.0, DURATION];
+    const nextEl = document.getElementById("next"), nextText = document.getElementById("nextText");
+    if (params.get("ui") === "0") nextEl.style.display = "none";
+    const atStop = () => STOPS_ON && !playing && STOPS.some((s) => Math.abs(clockT - s) < 0.03);
+    function showHint() {
+      const on = atStop();
+      nextText.textContent = clockT >= DURATION - 0.03 ? "클릭하면 처음부터" : clockT >= 49.9 ? "클릭하면 정리로" : "클릭하면 다음 장면으로";
+      nextEl.classList.toggle("show", on);
+    }
+    function next() {
+      if (!STOPS_ON) { setPlaying(!playing); return; }
+      if (clockT >= DURATION - 0.03) { seek(0); setPlaying(true); }
+      else if (playing) { const s = STOPS.find((x) => x > clockT + 0.03); seek(s); setPlaying(false); } // finish this scene now
+      else { if (atStop()) clockT += 0.04; setPlaying(true); }
+      showHint();
+    }
+    canvas.addEventListener("click", next);
+    nextEl.addEventListener("click", next);
     addEventListener("keydown", (ev) => {
       if (ev.target === track) return;
-      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); }
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); showHint(); }
+      if (ev.code === "Enter" || ev.code === "PageDown") { ev.preventDefault(); next(); }
       if (ev.code === "ArrowRight") { setPlaying(false); seek(clockT + 1 / FPS); }
       if (ev.code === "ArrowLeft") { setPlaying(false); seek(clockT - 1 / FPS); }
     });
@@ -957,7 +986,12 @@
       if (fixed !== null) { setPlaying(false); seek(fixed); return; }
       wake();
       const tick = (now) => {
-        if (last !== null && playing) { clockT = (clockT + (now - last) / 1000) % DURATION; }
+        if (last !== null && playing) {
+          const nt = clockT + Math.min(0.1, (now - last) / 1000);
+          const stop = STOPS_ON ? STOPS.find((s) => clockT < s && nt >= s) : undefined;
+          if (stop !== undefined) { clockT = stop; renderAt(clockT); updateBar(clockT); setPlaying(false); showHint(); }
+          else clockT = nt % DURATION;
+        }
         last = now;
         if (playing) { renderAt(clockT); updateBar(clockT); }
         requestAnimationFrame(tick);
