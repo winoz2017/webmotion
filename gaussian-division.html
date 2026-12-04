@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blur Division Lecture</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; }
+    /* the 1920x1080 frame, letterboxed to fit any window */
+    #frame {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9;
+    }
+    #stage { width: 100%; height: 100%; display: block; background: #241446; cursor: pointer; }
+
+    /* time bar: an HTML overlay, never part of the rendered frame */
+    .bar {
+      position: absolute; left: 50%; bottom: 3.2%; transform: translateX(-50%);
+      width: min(86%, 1100px); box-sizing: border-box;
+      display: flex; align-items: center; gap: 14px;
+      padding: 10px 16px 10px 10px; border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+      box-shadow: 0 12px 40px rgba(10, 0, 30, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      color: #fff; user-select: none; -webkit-user-select: none;
+      transition: opacity .35s, transform .35s;
+    }
+    .bar.hide { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+    .bar button {
+      flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; cursor: pointer;
+      background: #ff8a4c; color: #fff; display: grid; place-items: center;
+      box-shadow: 0 4px 16px rgba(255, 138, 76, 0.45);
+    }
+    .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .bar button svg { width: 18px; height: 18px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg {
+      position: relative; height: 100%; border-radius: 9px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); box-sizing: border-box;
+      font: 600 11px/32px -apple-system, Inter, sans-serif; letter-spacing: 0.08em; 
+      color: rgba(255, 255, 255, 0.85); padding-left: 9px; white-space: nowrap; text-overflow: clip;
+    }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 138, 76, 0.55), rgba(255, 138, 76, 0.85)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 180, 140, 0.9); }
+    .knob {
+      position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px;
+      background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); pointer-events: none;
+    }
+    .time { flex: none; font: 500 14px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; font-variant-numeric: tabular-nums; min-width: 112px; text-align: right; }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 12px; } .bar { gap: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="bar" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="55" tabindex="0">
+        <div class="segs" id="segs"></div>
+        <div class="knob" id="knob"></div>
+      </div>
+      <div class="time" id="time">00.00 / 55.00</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      원본 ÷ 가우시안 블러 = 배경 밝기 보정 — a 55 s glassmorphism lecture in the style of the Idea → App scene.
+      Eight scenes at their own places in space, the camera whips between them, a glowing tube links them:
+        01 빛과 반사율  02 배경 추정  03 커널 크기  04 나눗셈  05 그림자 제거  06 왜 나누나?  07 이진화  08 커널 선택  · 정리
+      The page image is real: a book spread with a gutter shadow, blurred with separable Gaussians (reflect-101,
+      OpenCV's default sigma), divided pixel by pixel and thresholded. Every frame is a pure function of t:
+        window.renderAt(t) · window.ready · ?t=20 hold · ?q=0.5 · ?ui=0 hide the time bar
+    */
+
+    const DURATION = 55, FPS = 60, W = 1920, H = 1080;
+    const ACCENT = "#ff8a4c";
+    const SANS = '"Noto Sans KR", Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+    const MONO = '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace';
+    const params = new URLSearchParams(location.search);
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+
+    // ---------- math helpers ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    // ---------- renderer and HDR targets ----------
+    const canvas = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W * Q, H * Q, false);
+    renderer.toneMapping = THREE.NoToneMapping; // tone mapping happens in the final pass
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 }); // HDR + MSAA
+    const bloomLevels = [2, 4, 8].map((d) => ({
+      a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+      b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+    }));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, W / H, 0.05, 600);
+
+    // ---------- dome: violet above, blue below, a warm glow on the left ----------
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 1.0 } },
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uGain; varying vec3 vD;
+        vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
+        void main(){
+          vec3 d = normalize(vD);
+          float up = d.y * 0.5 + 0.5;
+          vec3 c = mix(vec3(0.025, 0.05, 0.19), vec3(0.15, 0.055, 0.33), smoothstep(0.25, 0.75, up)); // blue low, violet high
+          c += blob(d, vec3(-0.95, -0.15, -0.35), vec3(0.40, 0.07, 0.05), 3.2);  // warm red-orange, left
+          c += blob(d, vec3( 0.75, -0.45, -0.50), vec3(0.02, 0.12, 0.40), 3.0);  // deep blue, lower right
+          c += blob(d, vec3(-0.10,  0.70, -0.70), vec3(0.16, 0.06, 0.34), 2.6);  // violet, top
+          c += blob(d, vec3( 0.95,  0.20, -0.20), vec3(0.20, 0.05, 0.30), 3.0);  // magenta, right
+          c += blob(d, vec3( 0.30,  0.10,  0.95), vec3(0.22, 0.10, 0.40), 2.0);  // behind the camera, for reflections
+          gl_FragColor = vec4(c * uGain, 1.0);
+        }`,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), domeMat);
+    dome.frustumCulled = false;
+    scene.add(dome);
+    {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 2.2; // glass reflects a brighter dome
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
+      scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
+    }
+    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+    const key = new THREE.DirectionalLight(0xffe6d6, 1.4); key.position.set(-6, 10, 8); scene.add(key);
+
+    // ---------- glass panels ----------
+    function roundedShape(w, h, r) {
+      const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+      s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+      s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    }
+    const frosted = (opts = {}) => new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, metalness: 0, roughness: 0.4, transmission: 1, thickness: 0.35, ior: 1.45,
+      clearcoat: 0.5, clearcoatRoughness: 0.25, envMapIntensity: 1.2,
+      attenuationColor: new THREE.Color(0xf3eeff), attenuationDistance: 2.5, ...opts,
+    });
+    function glassPanel(w, h, depth = 0.12, r = 0.22, mat = frosted()) {
+      const geo = new THREE.ExtrudeGeometry(roundedShape(w, h, r), { depth, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 5, curveSegments: 16 });
+      geo.translate(0, 0, -depth / 2);
+      return new THREE.Mesh(geo, mat);
+    }
+    // a canvas texture on a plane just in front of a panel, redrawn every frame from the scene's local time
+    const uiLayers = [];
+    function uiLayer(w, h, ppu, draw, { z = 0, live = true, step = -1 } = {}) {
+      const c = document.createElement("canvas");
+      c.width = Math.round(w * ppu); c.height = Math.round(h * ppu);
+      const g = c.getContext("2d");
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      mat.color.setScalar(0.95); // keep UI white just under the bloom threshold
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.position.z = z;
+      mesh.renderOrder = 10;
+      const layer = { c, g, tex, draw, mesh, live, step, w: c.width, h: c.height, drawn: false };
+      uiLayers.push(layer);
+      return layer;
+    }
+
+    // canvas drawing helpers
+    function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+    function text(g, str, x, y, { size = 32, weight = 500, color = "#fff", font = SANS, align = "left", base = "alphabetic", spacing = 0, alpha = 1 } = {}) {
+      g.save(); g.globalAlpha *= alpha; g.font = `${weight} ${size}px ${font}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = base;
+      g.letterSpacing = `${spacing}px`; g.fillText(str, x, y); g.restore();
+    }
+    // frosted surface on the canvas: soft fill, top sheen, bright rim
+    function glassFace(g, x, y, w, h, r, { fill = "rgba(255,255,255,0.10)", rim = "rgba(255,255,255,0.85)", lw = 3 } = {}) {
+      rr(g, x, y, w, h, r); g.fillStyle = fill; g.fill();
+      const sheen = g.createLinearGradient(x, y, x, y + h); sheen.addColorStop(0, "rgba(255,255,255,0.16)"); sheen.addColorStop(0.45, "rgba(255,255,255,0.02)"); sheen.addColorStop(1, "rgba(255,255,255,0.05)");
+      g.fillStyle = sheen; g.fill();
+      const edge = g.createLinearGradient(x, y, x + w, y + h); edge.addColorStop(0, rim); edge.addColorStop(0.5, "rgba(255,255,255,0.35)"); edge.addColorStop(1, rim);
+      g.lineWidth = lw; g.strokeStyle = edge; g.stroke();
+    }
+    const blink = (t) => (Math.floor(t * 2.4) % 2 === 0 ? 1 : 0);
+
+    // ---------- the four scenes, each at its own place in space ----------
+    const SCENES = [V(0, 0, 0), V(15, 1.2, -6), V(30, -0.4, -2.5), V(45, 0.9, -9), V(60, 0, -4), V(75, 1.0, -10), V(90, -0.3, -5), V(105, 0.8, -11)];
+    const SPANS = [[0, 6], [6, 12.5], [12.5, 19.5], [19.5, 26.5], [26.5, 33], [33, 38.5], [38.5, 45], [45, 50.5]];
+    const STARTS = SPANS.map(([a]) => a); // when each scene's own clock starts
+    const groups = SCENES.map((p) => { const g = new THREE.Group(); g.position.copy(p); scene.add(g); return g; });
+    const glows = []; // HDR sprites that feed the bloom
+    const movers = []; // objects that slide in and float
+    const labels = [];
+
+    const glowTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 128;
+      const g = c.getContext("2d"), grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.25, "rgba(255,255,255,0.45)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    })();
+    function glowSprite(color, size) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      s.scale.setScalar(size); s.renderOrder = 20; return s;
+    }
+
+    // step label on the left: orange "STEP 0X" over a large white word; nearer the camera than the object for parallax
+    function stepLabel(i, step, word, sub, x, y) {
+      const L = uiLayer(7, 1.55, 220, (g, w, h) => {
+        text(g, `STEP ${step}`, 8, 56, { size: 42, weight: 700, color: ACCENT, spacing: 8, font: 'Inter, sans-serif' });
+        text(g, word, 2, 200, { size: 124, weight: 900, color: "#fff", spacing: -3 });
+        text(g, sub, 6, 296, { size: 46, weight: 500, color: "rgba(255,255,255,0.82)" });
+      }, { live: false, step: i });
+      L.mesh.position.set(x + 3.5, y, 0.7);
+      groups[i].add(L.mesh);
+      labels.push({ mesh: L.mesh, i, base: L.mesh.position.clone() });
+    }
+    // an object that enters from depth with a turn, then floats and sways
+    function mover(i, obj, pos, rot, { from = V(0.8, -0.3, -2.4), turn = 0.7, delay = 0 } = {}) {
+      obj.position.copy(pos); obj.rotation.set(rot.x, rot.y, rot.z);
+      groups[i].add(obj);
+      movers.push({ obj, i, pos: pos.clone(), rot: rot.clone(), from, turn, delay, ph: i * 1.7 });
+      return obj;
+    }
+    // small clear glass bubbles around each scene
+    const bubbleMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.02, thickness: 0.25, ior: 1.33, iridescence: 0.7, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 500], clearcoat: 1, envMapIntensity: 1.8, specularIntensity: 1 });
+    const bubbleGeo = new THREE.SphereGeometry(1, 40, 28);
+    const bubbles = [];
+    function addBubbles(i, list) {
+      list.forEach(([x, y, z, r], k) => {
+        const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+        b.scale.setScalar(r); b.position.set(x, y, z);
+        groups[i].add(b);
+        bubbles.push({ b, base: V(x, y, z), ph: k * 1.3 + i });
+      });
+    }
+    // soft bokeh dots behind each scene
+    function addBokeh(i, seed) {
+      const rnd = seeded(seed), N = 11;
+      const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const m4 = new THREE.Matrix4();
+      for (let k = 0; k < N; k++) {
+        const s = 0.5 + rnd() * 0.9;
+        m4.compose(V(-6 + rnd() * 12, -3 + rnd() * 6, -2.5 - rnd() * 4), new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(k, m4);
+        dots.setColorAt(k, rnd() < 0.7 ? new THREE.Color(1.1, 1.9, 4.2) : new THREE.Color(4, 1.9, 0.9));
+      }
+      groups[i].add(dots);
+    }
+
+    // ---------- the image work: a book spread with a gutter shadow, really blurred and divided ----------
+    const IW = 360, IH = 220;
+    const KS = [3, 15, 51, 101, 201];                                   // kernel sizes used on the image
+    const sigmaFor = (k) => 0.3 * ((k - 1) * 0.5 - 1) + 0.8;            // OpenCV's default sigma for a k×k kernel
+    const IMG = { ready: false, orig: null, blur: {}, ratio: {}, ratioCv: {}, blurCv: {}, binCv: {}, hist: null };
+    const LINES_L = ["가우시안 블러로", "배경의 밝기를", "먼저 추정하고,", "원본을 배경으로", "나누면 조명의", "영향이 사라져", "글자만 또렷하게", "남게 됩니다."];
+    const LINES_R = ["책을 펼쳐 찍으면", "가운데 접힌 곳에", "그림자가 생겨", "한 가지 기준값", "으로는 글자를", "제대로 분리할", "수 없습니다.", "그래서 나눕니다."];
+    function gaussBlur(src, k) {
+      const s = sigmaFor(k), r = (k - 1) / 2, w = [];
+      let sum = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-(i * i) / (2 * s * s)); w.push(v); sum += v; }
+      for (let i = 0; i < w.length; i++) w[i] /= sum;
+      const ref = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i : 2 * n - 2 - i; return i; }; // reflect-101
+      const tmp = new Float32Array(IW * IH), out = new Float32Array(IW * IH);
+      for (let y = 0; y < IH; y++) for (let x = 0; x < IW; x++) { let a = 0; for (let i = -r; i <= r; i++) a += src[y * IW + ref(x + i, IW)] * w[i + r]; tmp[y * IW + x] = a; }
+      for (let y = 0; y < IH; y++) for (let x = 0; x < IW; x++) { let a = 0; for (let i = -r; i <= r; i++) a += tmp[ref(y + i, IH) * IW + x] * w[i + r]; out[y * IW + x] = a; }
+      return out;
+    }
+    function toCanvas(arr, scale = 1) {
+      const c = document.createElement("canvas"); c.width = IW; c.height = IH;
+      const g = c.getContext("2d"), im = g.createImageData(IW, IH);
+      for (let i = 0; i < IW * IH; i++) { const v = clamp(arr[i] * scale, 0, 255); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+      g.putImageData(im, 0, 0); return c;
+    }
+    const binCanvas = (ratio, thr) => toCanvas(ratio.map((v) => (v < thr ? 20 : 250)));
+    function buildImages() {
+      const c = document.createElement("canvas"); c.width = IW; c.height = IH;
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, IW, IH);
+      g.fillStyle = "#000"; g.font = `700 15px "Noto Sans KR", sans-serif`; g.textBaseline = "alphabetic";
+      LINES_L.forEach((l, i) => g.fillText(l, 22, 36 + i * 23));
+      LINES_R.forEach((l, i) => g.fillText(l, 200, 36 + i * 23));
+      const px = g.getImageData(0, 0, IW, IH).data;
+      const orig = new Float32Array(IW * IH), light = new Float32Array(IW * IH);
+      for (let y = 0; y < IH; y++) for (let x = 0; x < IW; x++) {
+        const i = y * IW + x, R = 0.1 + 0.9 * (px[i * 4] / 255);                              // reflectance: paper 1.0, ink 0.1
+        const L = 200 * (1 - 0.55 * Math.exp(-Math.pow((x - 180) / 34, 2))) * (1 - 0.06 * y / IH); // light: dark gutter in the middle
+        light[i] = L; orig[i] = R * L;
+      }
+      IMG.orig = orig; IMG.light = light;
+      IMG.origCv = toCanvas(orig); IMG.lightCv = toCanvas(light);
+      IMG.reflCv = toCanvas(orig.map((v, i) => (v / light[i]) * 200));
+      for (const k of KS) {
+        const b = gaussBlur(orig, k), r = orig.map((v, i) => v / Math.max(1, b[i]));
+        IMG.blur[k] = b; IMG.ratio[k] = r;
+        IMG.blurCv[k] = toCanvas(b); IMG.ratioCv[k] = toCanvas(r, 255); IMG.binCv[k] = binCanvas(r, 0.45);
+      }
+      IMG.otsuFail = binCanvas(orig.map((v) => v / 255), 128 / 255);
+      const hist = new Array(48).fill(0); IMG.ratio[51].forEach((v) => { hist[Math.min(47, Math.floor((v / 1.2) * 48))]++; }); IMG.hist = hist;
+      IMG.liveCv = document.createElement("canvas"); IMG.liveCv.width = IW; IMG.liveCv.height = IH; IMG.liveThr = -1;
+      IMG.ready = true;
+    }
+    function liveBin(thr) { // binarized k=51 ratio at any threshold, redrawn only when it changes
+      const q = Math.round(thr * 200) / 200; if (q === IMG.liveThr) return IMG.liveCv;
+      IMG.liveThr = q; const g = IMG.liveCv.getContext("2d"), im = g.createImageData(IW, IH), r = IMG.ratio[51];
+      for (let i = 0; i < IW * IH; i++) { const v = r[i] < q ? 20 : 250; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+      g.putImageData(im, 0, 0); return IMG.liveCv;
+    }
+
+    // ---------- small drawing helpers for the lecture cards ----------
+    const MINT = "#7df0c0", SKY = "#9ad0ff", ROSE = "#ff8fa3";
+    function imgIn(g, cv, x, y, w, h, alpha = 1, r = 26) { if (!cv) return; g.save(); g.globalAlpha *= alpha; rr(g, x, y, w, h, r); g.clip(); g.imageSmoothingEnabled = true; g.drawImage(cv, x, y, w, h); g.restore(); }
+    function tag(g, str, x, y, { color = ACCENT, size = 34 } = {}) {
+      g.save(); g.font = `700 ${size}px ${SANS}`; g.letterSpacing = "4px"; const tw = g.measureText(str).width; g.restore();
+      rr(g, x - 16, y - size * 1.05, tw + 30, size * 1.5, size * 0.75); g.fillStyle = "rgba(24,10,52,0.55)"; g.fill();
+      text(g, str, x, y, { size, weight: 700, color, spacing: 4 });
+    }
+    function pill(g, x, y, w, h, on, label, { size = 36, color = ACCENT } = {}) {
+      rr(g, x, y, w, h, h / 2); g.fillStyle = on ? color : "rgba(255,255,255,0.10)"; g.fill();
+      g.lineWidth = 2.5; g.strokeStyle = on ? color : "rgba(255,255,255,0.55)"; g.stroke();
+      text(g, label, x + w / 2, y + h / 2 + size * 0.36, { size, weight: 700, color: on ? "#2a1420" : "#fff", align: "center" });
+    }
+    const fmt = (v, d = 0) => v.toFixed(d);
+    // a glass card with a live canvas face, sliding in from depth like the objects of the sample scenes
+    function card(i, w, h, draw, pos, rot = V(0.03, -0.1, 0), opts = {}) {
+      const grp = new THREE.Group();
+      grp.add(glassPanel(w, h, 0.1, Math.min(0.26, h * 0.18), opts.mat || frosted()));
+      const ui = uiLayer(w, h, opts.ppu || 200, draw, { z: 0.125, step: i });
+      grp.add(ui.mesh);
+      mover(i, grp, pos, rot, { delay: opts.delay || 0, from: opts.from || V(0.6, -0.3, -2.0), turn: opts.turn ?? 0.5 });
+      return grp;
+    }
+    // text with no glass behind it (operators, captions), floating in the scene
+    function floatText(i, w, h, draw, pos) { const L = uiLayer(w, h, 200, draw, { step: i }); L.mesh.position.copy(pos); groups[i].add(L.mesh); return L; }
+    function caption(i, str, y = -2.25, at = 0.8) {
+      floatText(i, 10, 0.5, (g, w, h, s) => { const k = easeOutExpo(prog(s, at, at + 0.6)); if (k <= 0) return; text(g, str, w / 2, h / 2 + 16 + (1 - k) * 14, { size: 44, weight: 500, color: "rgba(255,255,255,0.9)", align: "center", alpha: k }); }, V(0.1, y, 0.35));
+    }
+    const op = (i, sym, pos, at) => floatText(i, 0.8, 0.8, (g, w, h, s) => { const k = easeOutBack(prog(s, at, at + 0.4)); if (k <= 0) return; g.save(); g.translate(w / 2, h / 2); g.scale(k, k); text(g, sym, 0, 30, { size: 96, weight: 700, color: ACCENT, align: "center" }); g.restore(); }, pos);
+
+    // ===== STEP 01 · 빛과 반사율 — original = reflectance × light (0–6 s) =====
+    {
+      stepLabel(0, "01", "빛과 반사율", "원본 밝기 = 글자의 반사율 × 조명", -4.9, 2.2);
+      const face = (title, sub, cv, col, at) => (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, title, 40, 62, { color: col }); text(g, sub, w - 40, 62, { size: 30, weight: 500, color: "rgba(255,255,255,0.7)", align: "right" });
+        const k = smooth(prog(s, at, at + 0.9));
+        imgIn(g, cv(), 30, 86, w - 60, h - 116, 1);
+        if (k < 1) { rr(g, 30, 86, w - 60, h - 116, 26); g.fillStyle = "rgba(196,180,240,0.9)"; g.save(); g.clip(); g.fillRect(30 + (w - 60) * k, 86, (w - 60) * (1 - k), h - 116); g.restore(); }
+      };
+      card(0, 2.75, 2.05, face("반사율 R", "종이 1.0 · 글자 0.1", () => IMG.reflCv, SKY, 0.5), V(-3.25, 0.15, 0), V(0.03, 0.12, 0), { delay: 0.2 });
+      op(0, "×", V(-1.6, 0.15, 0.3), 1.3);
+      card(0, 2.75, 2.05, face("조명 L", "가운데 그림자", () => IMG.lightCv, "#ffd27a", 1.6), V(0.05, 0.15, 0), V(0.03, 0, 0), { delay: 1.2 });
+      op(0, "=", V(1.7, 0.15, 0.3), 2.4);
+      card(0, 2.75, 2.05, face("원본", "스캔 결과", () => IMG.origCv, ACCENT, 2.7), V(3.35, 0.15, 0), V(0.03, -0.12, 0), { delay: 2.3 });
+      caption(0, "그림자는 글자와 종이를 같은 비율로 어둡게 만듭니다 — 같은 기준값으로는 나눌 수 없어요", -1.75, 3.6);
+      addBubbles(0, [[-5.4, -1.9, 0.6, 0.2], [5.3, 1.6, -0.6, 0.28], [5.4, -1.8, 0.4, 0.16]]);
+      addBokeh(0, 11);
+    }
+
+    // ===== STEP 02 · 배경 추정 — the kernel grows and the blur keeps only the light (6–12.5 s) =====
+    const K2 = [3, 15, 51, 101], K2_AT = [0.8, 2.0, 3.2, 4.4];
+    const k2At = (s) => { let j = 0; K2_AT.forEach((a, i) => { if (s >= a) j = i; }); return j; };
+    {
+      stepLabel(1, "02", "배경 추정", "가우시안 블러로 글자를 지우고 밝기만 남긴다", -4.9, 2.2);
+      card(1, 3.6, 2.45, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        tag(g, "① 원본", 40, 62); imgIn(g, IMG.origCv, 30, 86, w - 60, h - 116);
+        // the kernel window walks across the page, its size following the slider
+        const j = k2At(s), k = K2[j], sc = (w - 60) / IW, side = k * sc, x = 30 + ((s * 0.22) % 1) * (w - 60 - side), y = 86 + (h - 116) / 2 - side / 2;
+        g.save(); rr(g, 30, 86, w - 60, h - 116, 26); g.clip();
+        g.fillStyle = "rgba(255,138,76,0.18)"; g.fillRect(x, y, side, side); g.lineWidth = 4; g.strokeStyle = ACCENT; g.strokeRect(x, y, side, side); g.restore();
+      }, V(-2.55, 0.1, 0), V(0.03, 0.14, 0), { delay: 0.1 });
+      op(1, "→", V(-0.25, 0.1, 0.3), 0.6);
+      card(1, 3.6, 2.45, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const j = k2At(s), k = K2[j], f = smooth(prog(s - K2_AT[j], 0, 0.5));
+        tag(g, "② 블러 = 추정 배경", 40, 62, { color: MINT });
+        text(g, `${k}×${k} · σ ${fmt(sigmaFor(k), 1)}`, w - 40, 62, { size: 32, weight: 600, color: "rgba(255,255,255,0.8)", align: "right", font: MONO });
+        if (j > 0) imgIn(g, IMG.blurCv[K2[j - 1]], 30, 86, w - 60, h - 116);
+        imgIn(g, s < K2_AT[0] ? IMG.origCv : IMG.blurCv[k], 30, 86, w - 60, h - 116, s < K2_AT[0] ? 1 : f);
+      }, V(2.25, 0.1, 0), V(0.03, -0.14, 0), { delay: 0.5 });
+      // the kernel slider, as in the simulation
+      floatText(1, 8.6, 0.8, (g, w, h, s) => {
+        const k = easeOutExpo(prog(s, 0.4, 1.0)); if (k <= 0) return;
+        g.globalAlpha = k; text(g, "커널 크기", 20, h / 2 + 14, { size: 40, weight: 700, color: "rgba(255,255,255,0.85)" });
+        const j = k2At(s); K2.forEach((kk, i) => pill(g, 260 + i * 330, 22, 300, h - 44, i === j && s >= K2_AT[0], `${kk}×${kk}`));
+      }, V(0.2, -1.65, 0.3));
+      caption(1, "커널이 커질수록 글자는 흐려져 사라지고, 그림자의 밝기 변화만 남습니다", -2.3, 1.2);
+      addBubbles(1, [[-5.3, -1.3, 0.2, 0.22], [5.4, 2.0, -0.3, 0.2], [5.3, -1.6, 0.5, 0.2]]);
+      addBokeh(1, 22);
+    }
+
+    // ===== STEP 03 · 커널 크기 — one black pixel among white paper: the weighted average climbs back to 200 (12.5–19.5 s) =====
+    const K3 = [3, 5, 7, 11], K3_AT = [0.6, 2.0, 3.4, 4.8];
+    const centerW = (k) => { const s = sigmaFor(k), r = (k - 1) / 2; let sum = 0; for (let i = -r; i <= r; i++) sum += Math.exp(-(i * i) / (2 * s * s)); return 1 / (sum * sum); };
+    const w2 = (k, dx, dy) => { const s = sigmaFor(k), r = (k - 1) / 2; let sum = 0; for (let i = -r; i <= r; i++) sum += Math.exp(-(i * i) / (2 * s * s)); return Math.exp(-(dx * dx + dy * dy) / (2 * s * s)) / (sum * sum); };
+    const blurOf = (k) => 200 - 190 * centerW(k);
+    const k3At = (s) => { let j = 0; K3_AT.forEach((a, i) => { if (s >= a) j = i; }); return j; };
+    {
+      stepLabel(2, "03", "커널 크기", "주변 몇 개의 픽셀까지 참고할 것인가", -4.9, 2.2);
+      card(2, 3.3, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const j = k3At(s), k = K3[j], r = (k - 1) / 2, N = 11, cs = (w - 80) / N, ox = 40, oy = 40;
+        const grow = easeOutExpo(prog(s - K3_AT[j], 0, 0.6)), wmax = centerW(k);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          const dx = x - 5, dy = y - 5, inK = Math.abs(dx) <= r && Math.abs(dy) <= r && s >= K3_AT[0];
+          const center = dx === 0 && dy === 0;
+          rr(g, ox + x * cs + 2, oy + y * cs + 2, cs - 4, cs - 4, 8);
+          g.fillStyle = center ? "rgba(10,10,20,0.9)" : "rgba(255,255,255,0.16)"; g.fill();
+          if (inK && !center) { g.fillStyle = `rgba(255,138,76,${(0.15 + 0.75 * w2(k, dx, dy) / wmax) * grow})`; g.fill(); }
+          if (k <= 7 && inK) text(g, center ? "10" : "200", ox + x * cs + cs / 2, oy + y * cs + cs / 2 + 9, { size: 24, weight: 600, color: center ? "#fff" : "rgba(255,255,255,0.85)", align: "center", font: MONO });
+        }
+        if (s >= K3_AT[0]) { const side = k * cs * (0.6 + 0.4 * grow), c0 = ox + 5.5 * cs; g.lineWidth = 5; g.strokeStyle = ACCENT; g.strokeRect(c0 - side / 2, oy + 5.5 * cs - side / 2, side, side); }
+      }, V(-2.1, -0.15, 0), V(0.03, 0.16, 0), { delay: 0.1 });
+      card(2, 3.9, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const j = k3At(s), k = K3[j], f = easeOutExpo(prog(s - K3_AT[j], 0, 0.8));
+        const prev = j > 0 ? blurOf(K3[j - 1]) : 10, bv = s < K3_AT[0] ? 10 : lerp(prev, blurOf(k), f);
+        tag(g, "가중평균 계산", 44, 70);
+        const rows = [["원본 중심 픽셀", "10"], ["가우시안 블러 값", fmt(bv, 2)], ["참고 픽셀 수", `${k * k}개`], ["시그마", fmt(sigmaFor(k), 2)]];
+        rows.forEach(([a, b], i) => { const y = 150 + i * 84; text(g, a, 44, y, { size: 38, weight: 500, color: "rgba(255,255,255,0.8)" }); text(g, b, w - 44, y, { size: 46, weight: 700, color: i === 1 ? MINT : "#fff", align: "right", font: MONO }); });
+        g.fillStyle = "rgba(255,255,255,0.25)"; g.fillRect(44, 470, w - 88, 2);
+        text(g, `10 ÷ ${fmt(bv, 2)} × 255 = ${fmt((10 / bv) * 255, 2)}`, 44, 528, { size: 38, weight: 600, color: "#fff", font: MONO });
+        // the blur value for each kernel so far, climbing toward the paper's 200
+        const cx = 44, cy = 560, cw = w - 88, ch = 70;
+        g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(cx, cy, cw, ch);
+        K3.forEach((kk, i) => { if (s < K3_AT[i]) return; const v = blurOf(kk), bw = cw / 4 - 10, bh = (v / 200) * ch; g.fillStyle = i === j ? ACCENT : "rgba(255,138,76,0.5)"; g.fillRect(cx + i * (cw / 4) + 5, cy + ch - bh, bw, bh); text(g, `${kk}`, cx + i * (cw / 4) + cw / 8, cy + ch - 10, { size: 24, weight: 700, color: "#2a1420", align: "center" }); });
+        g.strokeStyle = MINT; g.setLineDash([8, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + cw, cy); g.stroke(); g.setLineDash([]);
+      }, V(2.15, -0.15, 0), V(0.03, -0.16, 0), { delay: 0.4 });
+      caption(2, "커널을 키우면 블러 값이 종이 밝기 200에 가까워집니다 → 배경 추정에는 큰 커널", -2.3, 5.3);
+      addBubbles(2, [[-5.2, 1.4, -0.4, 0.2], [5.5, -1.7, 0.5, 0.26]]);
+      addBokeh(2, 33);
+    }
+
+    // ===== STEP 04 · 나눗셈 — 3×3 numbers: same positions divided, then thresholded (19.5–26.5 s) =====
+    const G_ORIG = [200, 20, 200, 100, 10, 100, 200, 20, 200], G_BG = [200, 200, 200, 100, 100, 100, 200, 200, 200];
+    {
+      stepLabel(3, "04", "나눗셈", "같은 위치끼리 원본 ÷ 추정 배경", -4.9, 2.2);
+      const grid = (title, col, cell) => (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40);
+        tag(g, title, 30, 52, { color: col, size: 30 });
+        const cs = (w - 60) / 3;
+        for (let i = 0; i < 9; i++) { const x = 30 + (i % 3) * cs, y = 76 + Math.floor(i / 3) * cs * 0.86; cell(g, i, x + 4, y + 4, cs - 8, cs * 0.86 - 8, s); }
+      };
+      const shade = (v) => `rgb(${v},${v},${v})`;
+      const valCell = (arr) => (g, i, x, y, w, h) => { rr(g, x, y, w, h, 12); g.fillStyle = shade(Math.round(arr[i] * 0.9)); g.fill(); text(g, String(arr[i]), x + w / 2, y + h / 2 + 14, { size: 40, weight: 700, color: arr[i] > 120 ? "#1a1430" : "#fff", align: "center", font: MONO }); };
+      const D0 = 1.9; // division starts, one cell every 0.28 s
+      card(3, 2.0, 1.95, grid("① 원본", ACCENT, valCell(G_ORIG)), V(-3.75, 0.3, 0), V(0.03, 0.1, 0), { delay: 0.1 });
+      op(3, "÷", V(-2.5, 0.3, 0.3), 0.7);
+      card(3, 2.0, 1.95, grid("② 추정 배경", MINT, valCell(G_BG)), V(-1.25, 0.3, 0), V(0.03, 0.05, 0), { delay: 0.6 });
+      op(3, "=", V(0.0, 0.3, 0.3), 1.6);
+      card(3, 2.0, 1.95, grid("③ 나눈 값", SKY, (g, i, x, y, w, h, s) => {
+        const k = prog(s, D0 + i * 0.28, D0 + i * 0.28 + 0.25); rr(g, x, y, w, h, 12);
+        g.fillStyle = k > 0 ? shade(Math.round(lerp(60, (G_ORIG[i] / G_BG[i]) * 230, k))) : "rgba(255,255,255,0.08)"; g.fill();
+        if (k > 0) text(g, G_ORIG[i] / G_BG[i] === 1 ? "1" : "0.1", x + w / 2, y + h / 2 + 14, { size: 40, weight: 700, color: G_ORIG[i] === G_BG[i] ? "#1a1430" : "#fff", align: "center", font: MONO, alpha: k });
+      }), V(1.25, 0.3, 0), V(0.03, -0.05, 0), { delay: 1.5 });
+      op(3, "→", V(2.5, 0.3, 0.3), 4.6);
+      card(3, 2.0, 1.95, grid("④ 이진화 0.5", "#fff", (g, i, x, y, w, h, s) => {
+        const k = prog(s, 4.8 + (i % 3) * 0.12, 5.1 + (i % 3) * 0.12), txt = G_ORIG[i] / G_BG[i] < 0.5; rr(g, x, y, w, h, 12);
+        g.fillStyle = k > 0 ? (txt ? "#14121c" : "#f6f4ee") : "rgba(255,255,255,0.08)"; g.fill();
+        if (k > 0) text(g, txt ? "글자" : "배경", x + w / 2, y + h / 2 + 12, { size: 30, weight: 700, color: txt ? "#fff" : "#1a1430", align: "center", alpha: k });
+      }), V(3.75, 0.3, 0), V(0.03, -0.1, 0), { delay: 4.4 });
+      // the running division, cell by cell
+      floatText(3, 9, 0.7, (g, w, h, s) => {
+        const i = Math.floor((s - D0) / 0.28); if (i < 0) return; const ii = Math.min(8, i), a = G_ORIG[ii], b = G_BG[ii];
+        const alpha = 1 - prog(s, 4.4, 4.8); if (alpha <= 0) return;
+        text(g, `${a} ÷ ${b} = ${a / b === 1 ? "1.0" : "0.1"}   (×255 → ${fmt((a / b) * 255, 1)})`, w / 2, h / 2 + 20, { size: 56, weight: 700, color: "#fff", align: "center", font: MONO, alpha });
+      }, V(0, -1.25, 0.35));
+      // the four-row table of the simulation
+      card(3, 8.8, 1.25, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40);
+        [0, 860].forEach((x0) => ["구분", "원본", "배경", "나눈 값", "×255"].forEach((c, i) => text(g, c, (x0 ? [910, 1190, 1330, 1470, 1610] : [50, 330, 470, 610, 750])[i], 52, { size: 28, weight: 700, color: "rgba(255,255,255,0.7)" })));
+        g.fillStyle = "rgba(255,255,255,0.25)"; g.fillRect(w / 2 - 1, 24, 2, h - 48);
+        [["밝은 종이", 200, 200], ["어두운 종이", 100, 100], ["밝은 곳 글자", 20, 200], ["어두운 곳 글자", 10, 100]].forEach(([n, a, b], r) => {
+          const k = easeOutExpo(prog(s, 5.2 + r * 0.25, 5.7 + r * 0.25)); if (k <= 0) return;
+          const x0 = r < 2 ? 0 : 860, y = 110 + (r % 2) * 62, sh = (1 - k) * 40;
+          g.save(); g.globalAlpha = k; g.translate(sh, 0);
+          const X = (i) => (x0 === 0 ? [50, 330, 470, 610, 750][i] : [910, 1190, 1330, 1470, 1610][i]);
+          text(g, n, X(0), y, { size: 32, weight: 600 }); [a, b, fmt(a / b, 1), fmt((a / b) * 255, 1)].forEach((v, i) => text(g, String(v), X(i + 1), y, { size: 32, weight: 700, font: MONO, color: i >= 2 ? (a === b ? MINT : SKY) : "#fff" }));
+          g.restore();
+        });
+      }, V(0, -1.95, 0.1), V(0.02, 0, 0), { delay: 5.0, ppu: 200 });
+      addBubbles(3, [[-5.4, 1.7, -0.6, 0.2], [5.5, 1.8, -0.5, 0.16]]);
+      addBokeh(3, 44);
+    }
+
+    // ===== STEP 05 · 그림자 제거 — the real page: ① ÷ ② = ③, wiped in left to right with a probe (26.5–33 s) =====
+    {
+      stepLabel(4, "05", "그림자 제거", "실제 페이지에 적용 · 커널 51×51", -4.9, 2.2);
+      const WIPE = [1.6, 4.6], wipeX = (s) => smooth(prog(s, WIPE[0], WIPE[1]));
+      const PROBE_Y = 36 + 2 * 23 - 5; // a text row
+      const sideCard = (title, col, cv, x, at, rot) => card(4, 2.85, 1.95, (g, w, h, s) => { glassFace(g, 3, 3, w - 6, h - 6, 40); tag(g, title, 34, 56, { color: col, size: 32 }); imgIn(g, cv(), 26, 78, w - 52, h - 104, 1, 20); }, V(x, 0.45, 0), rot, { delay: at });
+      sideCard("① 원본", ACCENT, () => IMG.origCv, -3.1, 0.1, V(0.03, 0.12, 0));
+      op(4, "÷", V(-1.55, 0.45, 0.3), 0.6);
+      sideCard("② 추정 배경", MINT, () => IMG.blurCv[51], 0.0, 0.5, V(0.03, 0, 0));
+      op(4, "=", V(1.55, 0.45, 0.3), 1.2);
+      card(4, 2.85, 1.95, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40); tag(g, "③ 나눈 값 ×255", 34, 56, { color: SKY, size: 32 });
+        const X = 26, Y = 78, Wd = w - 52, Hd = h - 104, k = wipeX(s);
+        imgIn(g, IMG.origCv, X, Y, Wd, Hd, 0.35, 20);
+        g.save(); rr(g, X, Y, Wd, Hd, 20); g.clip(); g.beginPath(); g.rect(X, Y, Wd * k, Hd); g.clip(); g.drawImage(IMG.ratioCv[51], X, Y, Wd, Hd); g.restore();
+        if (k > 0 && k < 1) { g.fillStyle = ACCENT; g.fillRect(X + Wd * k - 2, Y, 4, Hd); }
+      }, V(3.1, 0.45, 0), V(0.03, -0.12, 0), { delay: 1.1 });
+      // probe: the pixel under the wipe line on a text row and on the paper just above it
+      card(4, 4.1, 1.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 36);
+        const k = wipeX(s), x = Math.min(IW - 1, Math.floor(k * IW)), shadow = Math.exp(-Math.pow((x - 180) / 34, 2));
+        tag(g, `프로브 · x = ${x}`, 36, 52, { size: 30 }); text(g, shadow > 0.5 ? "그림자 안" : "밝은 곳", w - 36, 52, { size: 30, weight: 600, color: shadow > 0.5 ? ROSE : MINT, align: "right" });
+        const row = (y, label, yy, xx) => { const i = y * IW + xx, o = IMG.orig[i], b = IMG.blur[51][i]; text(g, `${label}  ${fmt(o)} ÷ ${fmt(b)} = ${fmt(o / b, 2)}`, 36, yy, { size: 36, weight: 600, font: MONO, color: o / b < 0.45 ? "#fff" : "rgba(255,255,255,0.8)" }); };
+        if (s < WIPE[0]) { text(g, "선이 지나가는 픽셀을 계산합니다", 36, 150, { size: 34, weight: 500, color: "rgba(255,255,255,0.7)" }); return; }
+        const rq = (yy, xx) => IMG.orig[yy * IW + xx] / IMG.blur[51][yy * IW + xx];
+        row(14, "종이", 120, x); let bx = x, by = PROBE_Y; for (let dx = -6; dx <= 6; dx++) for (let d = -7; d < 7; d++) { const xx = clamp(x + dx, 0, IW - 1); if (rq(PROBE_Y + d, xx) < rq(by, bx)) { bx = xx; by = PROBE_Y + d; } } row(by, "글자", 180, bx);
+      }, V(-2.35, -1.65, 0.05), V(0.02, 0.06, 0), { delay: 1.4 });
+      // brightness profile across the page on a paper row: original dips in the gutter, the result stays flat
+      card(4, 4.6, 1.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 36);
+        tag(g, "밝기 단면", 36, 50, { size: 30 }); text(g, "원본", 300, 50, { size: 28, weight: 700, color: ACCENT }); text(g, "블러", 400, 50, { size: 28, weight: 700, color: MINT }); text(g, "나눈 값", 500, 50, { size: 28, weight: 700, color: SKY });
+        const X = 36, Y = 70, Wd = w - 72, Hd = h - 96, y = 14, k = wipeX(s);
+        const line = (fn, col, upto) => { g.strokeStyle = col; g.lineWidth = 4; g.beginPath(); for (let x = 0; x <= upto; x += 2) { const v = fn(x); const px = X + (x / IW) * Wd, py = Y + Hd - (v / 260) * Hd; x ? g.lineTo(px, py) : g.moveTo(px, py); } g.stroke(); };
+        line((x) => IMG.orig[y * IW + x], ACCENT, IW - 1); line((x) => IMG.blur[51][y * IW + x], MINT, IW - 1);
+        if (k > 0) line((x) => Math.min(1.2, IMG.orig[y * IW + x] / IMG.blur[51][y * IW + x]) * 200, SKY, Math.floor(k * (IW - 1)));
+      }, V(2.4, -1.65, 0.05), V(0.02, -0.06, 0), { delay: 1.8 });
+      addBubbles(4, [[-5.4, 1.6, -0.4, 0.18], [5.4, -1.9, 0.5, 0.22]]);
+      addBokeh(4, 55);
+    }
+
+    // ===== STEP 06 · 왜 나누나? — subtraction keeps the shadow, division cancels it (33–38.5 s) =====
+    {
+      stepLabel(5, "06", "왜 나누나?", "빼기는 그림자를 남기고, 나누기는 지운다", -4.9, 2.2);
+      card(5, 5.4, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const xs = [50, 520, 800];
+        text(g, "구분", xs[0], 80, { size: 34, weight: 700, color: "rgba(255,255,255,0.75)" }); text(g, "밝은 영역", xs[1], 80, { size: 34, weight: 700, color: "rgba(255,255,255,0.75)" }); text(g, "그림자 영역", xs[2], 80, { size: 34, weight: 700, color: "rgba(255,255,255,0.75)" });
+        const rows = [["배경", "200", "100", "#fff"], ["글자", "20", "10", "#fff"], ["빼기 (배경 − 글자)", "180", "90", ROSE], ["나누기 (글자 ÷ 배경)", "0.1", "0.1", MINT]];
+        rows.forEach(([a, b, c, col], i) => {
+          const k = easeOutExpo(prog(s, 0.5 + i * 0.6, 1.0 + i * 0.6)); if (k <= 0) return;
+          const y = 170 + i * 120; g.save(); g.globalAlpha = k; g.translate((1 - k) * 60, 0);
+          if (i >= 2) { rr(g, 30, y - 64, w - 60, 96, 22); g.fillStyle = i === 2 ? "rgba(255,143,163,0.16)" : "rgba(125,240,192,0.16)"; g.fill(); }
+          text(g, a, xs[0], y, { size: 38, weight: 600, color: i >= 2 ? col : "#fff" }); text(g, b, xs[1], y, { size: 48, weight: 700, font: MONO, color: col }); text(g, c, xs[2], y, { size: 48, weight: 700, font: MONO, color: col });
+          if (i >= 2) text(g, i === 2 ? "≠" : "=", (xs[1] + xs[2]) / 2 + 60, y, { size: 52, weight: 700, color: col, align: "center" });
+          g.restore();
+        });
+      }, V(-1.75, -0.2, 0), V(0.03, 0.1, 0), { delay: 0.1 });
+      card(5, 3.2, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        tag(g, "결과 비교", 40, 70);
+        const bars = [["빼기", 180 / 180, 90 / 180, ROSE, 1.9], ["나누기", 1, 1, MINT, 2.5]];
+        bars.forEach(([n, a, b, col, at], i) => {
+          const k = easeOutExpo(prog(s, at, at + 0.7)), x0 = 50 + i * 300, base = h - 90, Hb = 380;
+          text(g, n, x0 + 110, h - 40, { size: 34, weight: 700, color: col, align: "center" });
+          [a, b].forEach((v, j) => { const bh = Hb * v * k; rr(g, x0 + j * 120, base - bh, 100, Math.max(1, bh), 14); g.fillStyle = j ? col + "99" : col; g.fill(); text(g, j ? "그림자" : "밝은", x0 + j * 120 + 50, base - bh - 14, { size: 24, weight: 600, color: "rgba(255,255,255,0.85)", align: "center", alpha: k }); });
+        });
+      }, V(3.15, -0.2, 0), V(0.03, -0.14, 0), { delay: 1.6 });
+      caption(5, "같은 비율로 어두워졌다면 나눗셈 결과는 같다 → 원본 ÷ 배경 ≈ (반사율 × 조명) ÷ 조명 = 반사율", -2.3, 3.4);
+      addBubbles(5, [[-5.3, 1.7, -0.4, 0.2], [5.4, 1.9, -0.5, 0.16]]);
+      addBokeh(5, 66);
+    }
+
+    // ===== STEP 07 · 이진화 — the threshold sweeps from 0.1 to 1.0 and settles on 0.45 (38.5–45 s) =====
+    const thrAt = (s) => (s < 0.8 ? 0.1 : s < 4.0 ? lerp(0.1, 1.0, smooth(prog(s, 0.8, 4.0))) : lerp(1.0, 0.45, easeOutExpo(prog(s, 4.0, 4.9))));
+    {
+      stepLabel(6, "07", "이진화", "나눈 값 < 임계값 → 글자", -4.9, 2.2);
+      card(6, 4.5, 2.7, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const thr = thrAt(s);
+        tag(g, "④ 글자 추출", 40, 62); text(g, `임계값 ${fmt(thr, 2)}`, w - 40, 62, { size: 34, weight: 700, color: "#fff", align: "right", font: MONO });
+        imgIn(g, IMG.ready ? liveBin(thr) : null, 30, 86, w - 60, h - 116);
+      }, V(-2.2, 0.0, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(6, 3.4, 2.7, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 50);
+        const thr = thrAt(s);
+        tag(g, "나눈 값의 분포", 40, 62);
+        const X = 40, Y = 100, Wd = w - 80, Hd = h - 200, mx = Math.log(1 + Math.max(...IMG.hist));
+        IMG.hist.forEach((n, i) => { const v = i / 48 * 1.2, bh = (Math.log(1 + n) / mx) * Hd; g.fillStyle = v < thr ? "rgba(255,255,255,0.95)" : "rgba(154,208,255,0.55)"; g.fillRect(X + (i / 48) * Wd, Y + Hd - bh, Wd / 48 - 2, bh); });
+        const tx = X + (thr / 1.2) * Wd; g.fillStyle = ACCENT; g.fillRect(tx - 2, Y - 10, 5, Hd + 20);
+        [0, 0.5, 1.0].forEach((v) => text(g, String(v), X + (v / 1.2) * Wd, Y + Hd + 46, { size: 28, weight: 600, color: "rgba(255,255,255,0.7)", align: "center", font: MONO }));
+        text(g, "← 글자", X, h - 40, { size: 30, weight: 700, color: "#fff" }); text(g, "배경 →", w - 40, h - 40, { size: 30, weight: 700, color: SKY, align: "right" });
+      }, V(2.5, 0.0, 0), V(0.03, -0.14, 0), { delay: 0.4 });
+      floatText(6, 9.4, 0.75, (g, w, h, s) => {
+        const thr = thrAt(s), k = easeOutExpo(prog(s, 0.5, 1.1)); if (k <= 0) return; g.globalAlpha = k;
+        [0.1, 0.3, 0.5, 0.7, 1.0].forEach((v, i) => { const txt = v < thr; pill(g, 30 + i * 370, 18, 340, h - 36, txt, `${v}  ${txt ? "글자" : "배경"}`, { size: 38, color: "#ffffff" }); });
+      }, V(0.15, -1.85, 0.3));
+      caption(6, "너무 낮으면 획이 끊기고, 너무 높으면 종이 잡티까지 글자가 됩니다 → 0.45", -2.5, 4.4);
+      addBubbles(6, [[-5.4, 1.8, -0.6, 0.2], [5.5, -1.6, 0.4, 0.2]]);
+      addBokeh(6, 77);
+    }
+
+    // ===== STEP 08 · 커널 선택 — too small, just right, too large (45–50.5 s) =====
+    {
+      stepLabel(7, "08", "커널 선택", "글자보다 크고, 그림자 변화보다는 작게", -4.9, 2.2);
+      const tile = (k, title, note, col, x, at, rot) => card(7, 2.85, 2.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40);
+        tag(g, title, 32, 56, { color: col, size: 32 }); text(g, `${k}×${k}`, w - 32, 56, { size: 30, weight: 700, color: "#fff", align: "right", font: MONO });
+        imgIn(g, IMG.ratioCv[k], 26, 76, w - 52, h - 150, 1, 20);
+        text(g, note, 32, h - 34, { size: 30, weight: 600, color: "rgba(255,255,255,0.9)" });
+      }, V(x, 0.4, 0), rot, { delay: at });
+      tile(3, "너무 작음", "글자까지 배경으로 추정 → 획이 비어요", ROSE, -3.1, 0.1, V(0.03, 0.12, 0));
+      tile(51, "적절", "글자는 지워지고 그림자만 남아요", MINT, 0, 0.6, V(0.03, 0, 0));
+      tile(201, "너무 큼", "그림자까지 평균 → 가운데가 어두워요", "#ffd27a", 3.1, 1.1, V(0.03, -0.12, 0));
+      card(7, 9.2, 1.15, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 36);
+        const uses = [["3", "노이즈"], ["5", "평활화"], ["7", "무늬 완화"], ["15", "작은 글자 흐림"], ["51", "배경 추정"], ["101", "넓은 배경"], ["201", "넓은 음영"]];
+        uses.forEach(([k, u], i) => { const a = easeOutExpo(prog(s, 2.3 + i * 0.15, 2.8 + i * 0.15)); if (a <= 0) return; const x = 40 + i * 258; text(g, `${k}×${k}`, x, 82, { size: 34, weight: 700, font: MONO, color: k === "51" || k === "101" ? MINT : "#fff", alpha: a }); text(g, u, x, 140, { size: 30, weight: 500, color: "rgba(255,255,255,0.8)", alpha: a }); });
+        text(g, "크기는 해상도와 글자 크기에 따라 달라집니다 · 시그마는 범위 안의 영향력", w - 40, 196, { size: 26, weight: 500, color: "rgba(255,255,255,0.6)", align: "right", alpha: prog(s, 3.5, 4.0) });
+      }, V(0, -1.75, 0.05), V(0.02, 0, 0), { delay: 2.0 });
+      addBubbles(7, [[-5.4, 1.9, -0.6, 0.18], [5.5, 1.9, -0.4, 0.22]]);
+      addBokeh(7, 88);
+    }
+
+    // ---------- a glowing tube that connects every scene, drawn as the story runs ----------
+    const tubeCurve = new THREE.CatmullRomCurve3([V(-7, -2.9, 3), ...SCENES.flatMap((p, i) => [V(p.x - 3.5, p.y - 2.9, p.z + 1.2), V(p.x + 3.5, p.y - 2.75, p.z + 0.6)]), V(112, -1.0, -16)], false, "catmullrom", 0.5);
+    const tubeMat = new THREE.ShaderMaterial({
+      uniforms: { uProgress: { value: 0 }, uAll: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uProgress; uniform float uAll; varying vec2 vUv;
+        void main(){
+          float u = vUv.x;
+          if (u > uProgress) discard;
+          float head = exp(-(uProgress - u) * 30.0);
+          vec3 body = vec3(1.0, 0.72, 0.52) * (0.65 + 0.35 * uAll);
+          vec3 hot = vec3(1.0, 0.66, 0.40) * 9.0;      // HDR so only the head blooms
+          gl_FragColor = vec4(body + hot * head, 1.0);
+        }`,
+    });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 2000, 0.04, 10, false), tubeMat);
+    scene.add(tube);
+    const tubeHead = glowSprite(new THREE.Color(1, 0.62, 0.38).multiplyScalar(3.5), 0.6);
+    scene.add(tubeHead);
+
+    // ---------- camera path: slow drift inside a scene, exponential whips between scenes ----------
+    function sceneCam(i, t) {
+      const [a, b] = SPANS[i], u = clamp((t - a) / (b - a));
+      const p = SCENES[i], dx = -0.3 + 0.6 * u;
+      return { pos: V(p.x + dx, p.y + 0.1 - 0.12 * u, p.z + 9.6 - 0.45 * u), look: V(p.x + dx * 0.5 + 0.1, p.y - 0.05, p.z) };
+    }
+    const MID = V(90, 0.4, -9);
+    function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 7 + w * 0.6, MID.z + 37 + w * 3), look: V(MID.x, MID.y - 0.5, MID.z) }; }
+    const BOUNDS = SPANS.slice(0, -1).map(([, b]) => b), HALF = 0.4;
+    function blendCam(A, B, k) {
+      const pos = A.pos.clone().lerp(B.pos, k), look = A.look.clone().lerp(B.look, k);
+      const arc = Math.sin(Math.PI * k);
+      pos.y += arc * 0.9; pos.z += arc * 2.4; // pull back a little mid-flight
+      return { pos, look };
+    }
+    function camAt(t) {
+      if (t >= 50.3) return blendCam(sceneCam(7, 50.3), wideCam(prog(t, 51.4, 55)), expoInOut(prog(t, 50.3, 51.4)));
+      for (let i = 0; i < BOUNDS.length; i++) {
+        const b = BOUNDS[i];
+        if (t > b - HALF && t < b + HALF) return blendCam(sceneCam(i, b - HALF), sceneCam(i + 1, b + HALF), expoInOut((t - (b - HALF)) / (2 * HALF)));
+      }
+      let i = 0; while (i < SPANS.length - 1 && t >= SPANS[i][1]) i++; return sceneCam(i, t);
+    }
+
+    // ---------- glass ornaments, kept clear of the camera path and sight lines ----------
+    const ornaments = [];
+    {
+      const rnd = seeded(77);
+      const camSamples = [];
+      for (let t = 0; t <= DURATION; t += 0.1) camSamples.push(camAt(t).pos);
+      const sight = SCENES.map((p, i) => [sceneCam(i, (SPANS[i][0] + SPANS[i][1]) / 2).pos, p]);
+      sight.push([wideCam(0.5).pos, MID]);
+      // keep the step titles clear too
+      labels.forEach((l) => sight.push([sceneCam(l.i, (SPANS[l.i][0] + SPANS[l.i][1]) / 2).pos, groups[l.i].position.clone().add(l.base)]));
+      // distance to a sight line that runs from the camera through the target and on behind it (things far behind still overlap on screen)
+      const segDist = (p, a, b) => { const ab = b.clone().sub(a).multiplyScalar(4), t = clamp(p.clone().sub(a).dot(ab) / ab.lengthSq()); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
+      const ok = (p, r) => {
+        if (camSamples.some((c) => c.distanceTo(p) < 2.6 + r)) return false;
+        if (sight.some(([a, b], i) => segDist(p, a, b) < (i === SCENES.length ? 2.4 : 3.4) + r)) return false; // the wide shot
+        if (SCENES.some((s) => Math.abs(p.x - s.x) < 6.5 + r && Math.abs(p.y - s.y) < 3.2 + r && Math.abs(p.z - s.z) < 3 + r)) return false;
+        return true;
+      };
+      const place = (r) => { for (let k = 0; k < 500; k++) { const p = V(-10 + rnd() * 126, -5 + rnd() * 10, -24 + rnd() * 28); if (ok(p, r)) return p; } return null; };
+      const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.04, thickness: 1.4, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 620], envMapIntensity: 1.6, specularIntensity: 1 });
+      const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.5 });
+      const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.6 });
+      const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
+      add(new THREE.SphereGeometry(0.75, 48, 32), sphereMat, 0.75, 14);
+      add(new THREE.TorusGeometry(0.7, 0.13, 24, 72), ringMat, 0.85, 10);
+      add(new THREE.IcosahedronGeometry(0.6, 0), icoMat, 0.6, 10);
+      const N = 90, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const cols = [[3.5, 1.6, 0.8], [2.4, 1.4, 4], [1.2, 2, 4], [3.5, 1.2, 2.2], [3, 3, 3]];
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < N; i++) {
+        const p = place(0.1) || V(0, -10, -30), s = 0.6 + rnd() * 1.2;
+        m4.compose(p, new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(i, m4); dots.setColorAt(i, new THREE.Color(...cols[i % cols.length]));
+      }
+      scene.add(dots);
+    }
+
+    // ---------- post: bright pass, blur pyramid, composite ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    const quadScene = new THREE.Scene(); quadScene.add(quad);
+    const fsVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const brightMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uThreshold: { value: 1.15 }, uKnee: { value: 0.6 } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform float uThreshold; uniform float uKnee; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b));
+          float w = clamp((l - uThreshold + uKnee) / (2.0 * uKnee), 0.0, 1.0); w = w * w;
+          gl_FragColor = vec4(c * max(w, step(uThreshold + uKnee, l)) * (l > uThreshold - uKnee ? 1.0 : 0.0), 1.0); }`,
+    });
+    const blurMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+          c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+          c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703;
+          gl_FragColor = vec4(c, 1.0); }`,
+    });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: fsVert, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+
+    // overlay drawn in screen space for the reveal (fixed to the camera)
+    const hud = document.createElement("canvas"); hud.width = W; hud.height = H;
+    const hg = hud.getContext("2d");
+    const hudTex = new THREE.CanvasTexture(hud); // sampled as-is (already display colours)
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex },
+        uBloom: { value: 0.5 }, uCA: { value: 0.0016 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) },
+      },
+      vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uBloom, uCA, uSeed; uniform vec2 uRes; varying vec2 vUv;
+        // Khronos PBR Neutral tone mapping
+        vec3 neutral(vec3 c){
+          const float start = 0.76, desat = 0.15;
+          float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c;
+          const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g);
+        }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec2 dir = vUv - 0.5; float r2 = dot(dir, dir);
+          vec2 off = dir * uCA * (0.4 + 3.0 * r2);
+          vec3 c = vec3(texture2D(tHdr, vUv + off).r, texture2D(tHdr, vUv).g, texture2D(tHdr, vUv - off).b);  // chromatic aberration
+          vec3 bloom = texture2D(tB0, vUv).rgb * 0.55 + texture2D(tB1, vUv).rgb * 0.35 + texture2D(tB2, vUv).rgb * 0.3;
+          c += bloom * uBloom;
+          c = toSRGB(neutral(c));
+          vec4 h = texture2D(tHud, vUv);
+          c = mix(c, h.rgb, h.a);                         // camera-fixed overlay
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.38);   // vignette
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.045;                   // film grain
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    function pass(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); }
+
+    // ---------- 정리 · Reveal overlay (50.5–55 s) ----------
+    let hudBlank = true;
+    function drawHud(t) {
+      const r = t - 50.6;
+      if (r < 0.2) { if (!hudBlank) { hg.clearRect(0, 0, W, H); hudTex.needsUpdate = true; hudBlank = true; } return; }
+      hudBlank = false;
+      hg.clearRect(0, 0, W, H);
+      const dim = smooth(prog(r, 0.3, 1.2)) * 0.74;
+      hg.fillStyle = `rgba(6,5,14,${dim})`; hg.fillRect(0, 0, W, H);
+      const k1 = easeOutExpo(prog(r, 0.7, 1.3)), k2 = easeOutExpo(prog(r, 0.9, 1.6));
+      text(hg, "SUMMARY · 정리", W / 2, 330 - (1 - k1) * 24, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 12, alpha: k1 });
+      // "원본 ÷ 블러 → 글자" with orange operators
+      hg.save(); hg.globalAlpha = k2; hg.translate(0, (1 - k2) * 40);
+      hg.font = `900 140px ${SANS}`; hg.letterSpacing = "-3px";
+      const parts = [["원본 ", "#fff"], ["÷", ACCENT], [" 블러 ", "#fff"], ["→", ACCENT], [" 글자", "#fff"]];
+      let x = W / 2 - parts.reduce((n, [p]) => n + hg.measureText(p).width, 0) / 2;
+      hg.textBaseline = "alphabetic"; hg.textAlign = "left";
+      parts.forEach(([p, c]) => { hg.fillStyle = c; hg.fillText(p, x, 520); x += hg.measureText(p).width; });
+      hg.restore();
+      // three glass capsules: what each step does
+      const caps = [["가우시안 블러", "배경 밝기를 추정"], ["나눗셈", "조명의 영향을 상쇄"], ["이진화", "글자와 배경을 분리"]];
+      caps.forEach(([a, b], i) => {
+        const k = easeOutExpo(prog(r, 1.3 + i * 0.25, 1.9 + i * 0.25)); if (k <= 0) return;
+        const bw = 500, bh = 150, bx = W / 2 - 790 + i * 540, by = 620 + (1 - k) * 30;
+        hg.save(); hg.globalAlpha = k;
+        rr(hg, bx, by, bw, bh, 40); hg.fillStyle = "rgba(255,255,255,0.12)"; hg.fill();
+        const sh = hg.createLinearGradient(0, by, 0, by + bh); sh.addColorStop(0, "rgba(255,255,255,0.22)"); sh.addColorStop(0.5, "rgba(255,255,255,0.02)"); hg.fillStyle = sh; hg.fill();
+        hg.lineWidth = 2.5; hg.strokeStyle = "rgba(255,255,255,0.75)"; hg.stroke();
+        hg.fillStyle = ACCENT; hg.beginPath(); hg.arc(bx + 50, by + 56, 11, 0, Math.PI * 2); hg.fill();
+        text(hg, a, bx + 80, by + 70, { size: 44, weight: 700 }); text(hg, b, bx + 80, by + 120, { size: 32, weight: 500, color: "rgba(255,255,255,0.85)" });
+        hg.restore();
+      });
+      const k4 = easeOutExpo(prog(r, 2.3, 2.9));
+      text(hg, "글자보다 크고 그림자 변화보다 작은 커널 · 임계값과 함께 조절", W / 2, 860, { size: 34, weight: 500, color: "rgba(255,255,255,0.8)", align: "center", alpha: k4 });
+      hudTex.needsUpdate = true;
+    }
+
+    // ---------- one frame, from t alone ----------
+    const look = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    function renderAt(tIn) {
+      const t = clamp(tIn, 0, DURATION);
+      const c = camAt(t);
+      camera.position.copy(c.pos); look.copy(c.look); camera.lookAt(look);
+      dome.position.copy(camera.position);
+      const local = STARTS.map((s0) => t - s0); // each scene runs on its own clock
+
+      // UI canvases
+      uiLayers.forEach((L) => {
+        if (!L.live && L.drawn) return;
+        L.g.clearRect(0, 0, L.w, L.h);
+        if (IMG.ready || !L.live) L.draw(L.g, L.w, L.h, L.step >= 0 ? local[L.step] : 0);
+        L.tex.needsUpdate = true;
+        L.drawn = true;
+      });
+
+      // objects: enter from depth with a turn, then float and sway
+      movers.forEach((m) => {
+        const s = local[m.i] - m.delay;
+        const k = easeOutExpo(prog(s, -0.3, 0.8)), out = 1 - k;
+        const bob = Math.sin(t * 1.15 + m.ph) * 0.06, sway = Math.sin(t * 0.7 + m.ph) * 0.05, nod = Math.sin(t * 0.9 + m.ph) * 0.025;
+        m.obj.position.set(m.pos.x + m.from.x * out, m.pos.y + m.from.y * out + bob, m.pos.z + m.from.z * out);
+        m.obj.rotation.set(m.rot.x + nod + out * 0.25, m.rot.y + sway + out * m.turn, m.rot.z + out * -0.08);
+        m.obj.scale.setScalar(Math.max(0.001, m.delay > 0 ? easeOutBack(prog(s, 0, 0.45)) : 1));
+      });
+      // labels slide in from the left and fade up
+      labels.forEach((l) => {
+        const k = easeOutExpo(prog(local[l.i], -0.15, 0.6));
+        l.mesh.position.set(l.base.x - (1 - k) * 0.8, l.base.y + Math.sin(t * 0.8 + l.i) * 0.03, l.base.z);
+        l.mesh.material.opacity = k;
+      });
+      glows.forEach((gl) => { gl.sprite.material.opacity = gl.at(t); gl.sprite.visible = gl.sprite.material.opacity > 0.001; });
+
+      // connecting tube: grows with the story, head glows
+      const p = clamp(t / 50.6);
+      tubeMat.uniforms.uProgress.value = p;
+      tubeMat.uniforms.uAll.value = prog(t, 50.6, 51.6);
+      tubeHead.position.copy(tubeCurve.getPointAt(Math.max(0.0001, p)));
+      tubeHead.material.opacity = 1 - prog(t, 50.6, 51.4);
+
+      // glass drifts
+      bubbles.forEach((b) => b.b.position.set(b.base.x + Math.sin(t * 0.5 + b.ph) * 0.08, b.base.y + Math.sin(t * 0.9 + b.ph) * 0.12, b.base.z));
+      ornaments.forEach((o) => { o.m.position.set(o.base.x, o.base.y + Math.sin(t * 0.6 + o.ph) * 0.18, o.base.z); o.m.rotation.set(o.rs.x * t + o.ph, o.rs.y * t, o.rs.z * t); });
+
+      drawHud(t);
+
+      // render: scene -> HDR (MSAA) -> bloom pyramid -> composite
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
+      bloomLevels.forEach((L, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = bloomLevels[i - 1].a.texture; pass(copyMat, L.a); }
+        const w = L.a.width, h = L.a.height;
+        blurMat.uniforms.tSrc.value = L.a.texture; blurMat.uniforms.uDir.value.set(1 / w, 0); pass(blurMat, L.b);
+        blurMat.uniforms.tSrc.value = L.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / h); pass(blurMat, L.a);
+      });
+      finalMat.uniforms.tHdr.value = hdrRT.texture;
+      finalMat.uniforms.tB0.value = bloomLevels[0].a.texture;
+      finalMat.uniforms.tB1.value = bloomLevels[1].a.texture;
+      finalMat.uniforms.tB2.value = bloomLevels[2].a.texture;
+      finalMat.uniforms.uSeed.value = Math.round(t * FPS) * 7.13 % 1000;
+      pass(finalMat, null);
+    }
+
+    // ---------- start: fonts first, then play (or hold one frame with ?t=) ----------
+    window.renderAt = renderAt;
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try {
+        await Promise.race([
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 124px "Noto Sans KR"`, "빛과반사율배경추정커널크기나눗셈그림자제거왜나누나이진화선택"), document.fonts.load(`700 15px "Noto Sans KR"`, "가우시안블러로배경의밝기를먼저추정하고원본을배경으로나누면조명의영향이사라져글자만또렷하게남게됩니다책을펼쳐찍으면가운데접힌곳에그림자가생겨한가지기준값으로는글자를제대로분리할수없습니다그래서나눕니다"), document.fonts.load(`500 40px "Noto Sans KR"`, "원본")]),
+          new Promise((r) => setTimeout(r, 3000)),
+        ]);
+      } catch (e) { /* system fonts are fine */ }
+      buildImages();
+      uiLayers.forEach((L) => (L.drawn = false));
+      // warm-up: visit every scene once so shaders, textures and transmission buffers exist
+      // before the first real frame; after this, the same t always gives the same pixels
+      for (const wt of [3, 9, 16, 23, 30, 36, 42, 48, 53, 0]) renderAt(wt);
+      renderAt(0);
+    })();
+
+    // ---------- playback and the time bar ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob");
+    const timeEl = document.getElementById("time"), playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
+    if (params.get("ui") === "0") bar.style.display = "none"; // hidden, but still wired up
+    const SEGMENTS = [["01 빛·반사율", 0, 6], ["02 배경", 6, 12.5], ["03 커널", 12.5, 19.5], ["04 나눗셈", 19.5, 26.5], ["05 그림자", 26.5, 33], ["06 왜", 33, 38.5], ["07 이진화", 38.5, 45], ["08 선택", 45, 50.5], ["정리", 50.5, 55]];
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`;
+      track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => {
+        segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`;
+        segEls[i].classList.toggle("on", t >= a && t < b);
+      });
+      // knob sits on the matching point of the segmented track (segments are separated by 3px gaps)
+      const r = track.getBoundingClientRect(), gaps = 3 * (SEGMENTS.length - 1);
+      const idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - gaps) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) {
+      playing = v;
+      playBtn.setAttribute("aria-label", v ? "Pause" : "Play");
+      playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      wake();
+    }
+    function seek(t) { clockT = clamp(t, 0, DURATION); renderAt(clockT); updateBar(clockT); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
+    track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub);
+    track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / FPS)); }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / FPS)); }
+    });
+    playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.01) clockT = 0; setPlaying(!playing); });
+    canvas.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (ev) => {
+      if (ev.target === track) return;
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); }
+      if (ev.code === "ArrowRight") { setPlaying(false); seek(clockT + 1 / FPS); }
+      if (ev.code === "ArrowLeft") { setPlaying(false); seek(clockT - 1 / FPS); }
+    });
+    // the bar hides while playing untouched, so it stays out of screen recordings
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing) bar.classList.add("hide"); }, 2500); }
+    addEventListener("pointermove", wake);
+    addEventListener("pointerdown", wake);
+
+    window.ready.then(() => {
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); return; }
+      wake();
+      const tick = (now) => {
+        if (last !== null && playing) { clockT = (clockT + (now - last) / 1000) % DURATION; }
+        last = now;
+        if (playing) { renderAt(clockT); updateBar(clockT); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
