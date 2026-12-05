@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gradient Descent Lecture</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif; }
+    /* the 1920x1080 frame, letterboxed to fit any window */
+    #frame {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9;
+    }
+    #stage { width: 100%; height: 100%; display: block; background: #241446; cursor: pointer; }
+
+    /* time bar: an HTML overlay, never part of the rendered frame */
+    .bar {
+      position: absolute; left: 50%; bottom: 3.2%; transform: translateX(-50%);
+      width: min(86%, 1100px); box-sizing: border-box;
+      display: flex; align-items: center; gap: 14px;
+      padding: 10px 16px 10px 10px; border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06));
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      backdrop-filter: blur(16px) saturate(150%); -webkit-backdrop-filter: blur(16px) saturate(150%);
+      box-shadow: 0 12px 40px rgba(10, 0, 30, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      color: #fff; user-select: none; -webkit-user-select: none;
+      transition: opacity .35s, transform .35s;
+    }
+    .bar.hide { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+    .bar button {
+      flex: none; width: 40px; height: 40px; border-radius: 12px; border: 0; cursor: pointer;
+      background: #ff8a4c; color: #fff; display: grid; place-items: center;
+      box-shadow: 0 4px 16px rgba(255, 138, 76, 0.45);
+    }
+    .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .bar button svg { width: 18px; height: 18px; }
+    .track { position: relative; flex: 1; height: 34px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 3px; }
+    .seg {
+      position: relative; height: 100%; border-radius: 9px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.18); box-sizing: border-box;
+      font: 600 11px/32px -apple-system, Inter, sans-serif; letter-spacing: 0.08em; 
+      color: rgba(255, 255, 255, 0.85); padding-left: 9px; white-space: nowrap; text-overflow: clip;
+    }
+    .seg i { position: absolute; inset: 0; width: 0; background: linear-gradient(90deg, rgba(255, 138, 76, 0.55), rgba(255, 138, 76, 0.85)); }
+    .seg span { position: relative; }
+    .seg.on { border-color: rgba(255, 180, 140, 0.9); }
+    .knob {
+      position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px;
+      background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.9); pointer-events: none;
+    }
+    .time { flex: none; font: 500 14px/1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace; font-variant-numeric: tabular-nums; min-width: 112px; text-align: right; }
+    .next { position: absolute; right: 4%; bottom: 13%; display: flex; align-items: center; gap: 10px; padding: 12px 20px 12px 16px; border-radius: 999px; color: #fff;
+      font: 600 15px/1 "Noto Sans KR", Inter, sans-serif; letter-spacing: 0.02em; cursor: pointer; user-select: none;
+      background: linear-gradient(145deg, rgba(255,255,255,0.18), rgba(255,255,255,0.06)); border: 1px solid rgba(255,255,255,0.4);
+      backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%); box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .35s, transform .35s; }
+    .next.show { opacity: 1; transform: none; pointer-events: auto; }
+    .next i { width: 10px; height: 10px; border-radius: 50%; background: #ff8a4c; box-shadow: 0 0 12px #ff8a4c; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 50% { transform: scale(1.6); opacity: 0.5; } }
+    @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 12px; } .bar { gap: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="next" id="next" role="button" tabindex="0"><i></i><span id="nextText">클릭하면 다음 장면으로</span></div>
+    <div class="bar" id="bar">
+      <button id="playBtn" type="button" aria-label="Pause">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="63" tabindex="0">
+        <div class="segs" id="segs"></div>
+        <div class="knob" id="knob"></div>
+      </div>
+      <div class="time" id="time">00.00 / 63.00</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    /*
+      경사하강법을 이용한 선형회귀 — a 63 s glassmorphism lecture.
+      Eight scenes at their own places in space, the camera whips between them, a glowing tube links them:
+        01 선형회귀  02 예측해 보기  03 손실함수 MSE  04 경사하강법  05 가중치 수정  06 학습률  07 파이썬 코드  08 전체 흐름 · 정리
+      Data x = 1..4 h, y = 20..80 points, ŷ = w·x (b = 0), MSE(w) = 7.5 (w − 20)², L′(w) = 15 (w − 20); every number is computed.
+      Every frame is a pure function of t:
+        window.renderAt(t) · window.ready · ?t=20 hold · ?q=0.5 · ?ui=0 hide the time bar · ?stops=0 no presenter stops
+    */
+
+    const DURATION = 63, FPS = 60, W = 1920, H = 1080;
+    const ACCENT = "#ff8a4c";
+    const SANS = '"Noto Sans KR", Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
+    const MONO = '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace';
+    const params = new URLSearchParams(location.search);
+    const Q = Math.min(1, Math.max(0.25, Number(params.get("q")) || 1));
+
+    // ---------- math helpers ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const prog = (s, a, b) => clamp((s - a) / (b - a));
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const easeOutExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    const easeOutBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+    function seeded(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let r = Math.imul(s ^ (s >>> 15), 1 | s); r ^= r + Math.imul(r ^ (r >>> 7), 61 | r); return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+    const V = (x, y, z) => new THREE.Vector3(x, y, z);
+
+    // ---------- renderer and HDR targets ----------
+    const canvas = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W * Q, H * Q, false);
+    renderer.toneMapping = THREE.NoToneMapping; // tone mapping happens in the final pass
+    const RW = Math.round(W * Q), RH = Math.round(H * Q);
+    const hdrRT = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, samples: 4 }); // HDR + MSAA
+    const bloomLevels = [2, 4, 8].map((d) => ({
+      a: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+      b: new THREE.WebGLRenderTarget(Math.round(RW / d), Math.round(RH / d), { type: THREE.HalfFloatType }),
+    }));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, W / H, 0.05, 600);
+
+    // ---------- dome: violet above, blue below, a warm glow on the left ----------
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, uniforms: { uGain: { value: 0.12 } },
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uGain; varying vec3 vD;
+        vec3 blob(vec3 d, vec3 c, vec3 col, float k){ return col * exp((dot(d, normalize(c)) - 1.0) * k); }
+        void main(){
+          vec3 d = normalize(vD);
+          float up = d.y * 0.5 + 0.5;
+          vec3 c = mix(vec3(0.025, 0.05, 0.19), vec3(0.15, 0.055, 0.33), smoothstep(0.25, 0.75, up)); // blue low, violet high
+          c += blob(d, vec3(-0.95, -0.15, -0.35), vec3(0.40, 0.07, 0.05), 3.2);  // warm red-orange, left
+          c += blob(d, vec3( 0.75, -0.45, -0.50), vec3(0.02, 0.12, 0.40), 3.0);  // deep blue, lower right
+          c += blob(d, vec3(-0.10,  0.70, -0.70), vec3(0.16, 0.06, 0.34), 2.6);  // violet, top
+          c += blob(d, vec3( 0.95,  0.20, -0.20), vec3(0.20, 0.05, 0.30), 3.0);  // magenta, right
+          c += blob(d, vec3( 0.30,  0.10,  0.95), vec3(0.22, 0.10, 0.40), 2.0);  // behind the camera, for reflections
+          gl_FragColor = vec4(c * uGain, 1.0);
+        }`,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), domeMat);
+    dome.frustumCulled = false;
+    scene.add(dome);
+    {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const envMat = domeMat.clone(); envMat.uniforms.uGain.value = 0.75; // glass reflects a brighter dome
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 64, 32), envMat));
+      scene.environment = pmrem.fromScene(envScene, 0.02, 0.1, 1000).texture;
+    }
+    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+    const key = new THREE.DirectionalLight(0xffe6d6, 1.4); key.position.set(-6, 10, 8); scene.add(key);
+
+    // ---------- glass panels ----------
+    function roundedShape(w, h, r) {
+      const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+      s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+      s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    }
+    const frosted = (opts = {}) => new THREE.MeshPhysicalMaterial({
+      color: 0xffffff, metalness: 0, roughness: 0.4, transmission: 1, thickness: 0.35, ior: 1.45,
+      clearcoat: 0.5, clearcoatRoughness: 0.25, envMapIntensity: 1.2,
+      attenuationColor: new THREE.Color(0xf3eeff), attenuationDistance: 2.5, ...opts,
+    });
+    function glassPanel(w, h, depth = 0.12, r = 0.22, mat = frosted()) {
+      const geo = new THREE.ExtrudeGeometry(roundedShape(w, h, r), { depth, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 5, curveSegments: 16 });
+      geo.translate(0, 0, -depth / 2);
+      return new THREE.Mesh(geo, mat);
+    }
+    // a canvas texture on a plane just in front of a panel, redrawn every frame from the scene's local time
+    const uiLayers = [];
+    function uiLayer(w, h, ppu, draw, { z = 0, live = true, step = -1 } = {}) {
+      const c = document.createElement("canvas");
+      c.width = Math.round(w * ppu); c.height = Math.round(h * ppu);
+      const g = c.getContext("2d");
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      mat.color.setScalar(0.95); // keep UI white just under the bloom threshold
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.position.z = z;
+      mesh.renderOrder = 10;
+      const layer = { c, g, tex, draw, mesh, live, step, w: c.width, h: c.height, drawn: false };
+      uiLayers.push(layer);
+      return layer;
+    }
+
+    // canvas drawing helpers
+    function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+    function text(g, str, x, y, { size = 32, weight = 500, color = "#fff", font = SANS, align = "left", base = "alphabetic", spacing = 0, alpha = 1 } = {}) {
+      g.save(); g.globalAlpha *= alpha; g.font = `${weight} ${size}px ${font}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = base;
+      g.letterSpacing = `${spacing}px`; g.fillText(str, x, y); g.restore();
+    }
+    // frosted surface on the canvas: soft fill, top sheen, bright rim
+    function glassFace(g, x, y, w, h, r, { fill = "rgba(255,255,255,0.10)", rim = "rgba(255,255,255,0.85)", lw = 3 } = {}) {
+      rr(g, x, y, w, h, r); g.fillStyle = fill; g.fill();
+      const sheen = g.createLinearGradient(x, y, x, y + h); sheen.addColorStop(0, "rgba(255,255,255,0.16)"); sheen.addColorStop(0.45, "rgba(255,255,255,0.02)"); sheen.addColorStop(1, "rgba(255,255,255,0.05)");
+      g.fillStyle = sheen; g.fill();
+      const edge = g.createLinearGradient(x, y, x + w, y + h); edge.addColorStop(0, rim); edge.addColorStop(0.5, "rgba(255,255,255,0.35)"); edge.addColorStop(1, rim);
+      g.lineWidth = lw; g.strokeStyle = edge; g.stroke();
+    }
+    const blink = (t) => (Math.floor(t * 2.4) % 2 === 0 ? 1 : 0);
+
+    // ---------- the four scenes, each at its own place in space ----------
+    const SCENES = [V(0, 0, 0), V(15, 1.2, -6), V(30, -0.4, -2.5), V(45, 0.9, -9), V(60, 0, -4), V(75, 1.0, -10), V(90, -0.3, -5), V(105, 0.8, -11)];
+    const SPANS = [[0, 7], [7, 15], [15, 22], [22, 29.5], [29.5, 36.5], [36.5, 44.5], [44.5, 51.5], [51.5, 58]];
+    const STARTS = SPANS.map(([a]) => a); // when each scene's own clock starts
+    const groups = SCENES.map((p) => { const g = new THREE.Group(); g.position.copy(p); scene.add(g); return g; });
+    const glows = []; // HDR sprites that feed the bloom
+    const movers = []; // objects that slide in and float
+    const labels = [];
+
+    const glowTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 128;
+      const g = c.getContext("2d"), grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, "rgba(255,255,255,1)"); grd.addColorStop(0.25, "rgba(255,255,255,0.45)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    })();
+    function glowSprite(color, size) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      s.scale.setScalar(size); s.renderOrder = 20; return s;
+    }
+
+    // step label on the left: orange "STEP 0X" over a large white word; nearer the camera than the object for parallax
+    function stepLabel(i, step, word, sub, x, y) {
+      const L = uiLayer(7, 1.55, 220, (g, w, h) => {
+        text(g, `STEP ${step}`, 8, 56, { size: 42, weight: 700, color: ACCENT, spacing: 8, font: 'Inter, sans-serif' });
+        text(g, word, 2, 200, { size: 124, weight: 900, color: "#fff", spacing: -3 });
+        text(g, sub, 6, 296, { size: 46, weight: 500, color: "rgba(255,255,255,0.82)" });
+      }, { live: false, step: i });
+      L.mesh.position.set(x + 3.5, y, 0.7);
+      groups[i].add(L.mesh);
+      labels.push({ mesh: L.mesh, i, base: L.mesh.position.clone() });
+    }
+    // an object that enters from depth with a turn, then floats and sways
+    function mover(i, obj, pos, rot, { from = V(0.8, -0.3, -2.4), turn = 0.7, delay = 0 } = {}) {
+      obj.position.copy(pos); obj.rotation.set(rot.x, rot.y, rot.z);
+      groups[i].add(obj);
+      movers.push({ obj, i, pos: pos.clone(), rot: rot.clone(), from, turn, delay, ph: i * 1.7 });
+      return obj;
+    }
+    // small clear glass bubbles around each scene
+    const bubbleMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.02, thickness: 0.25, ior: 1.33, iridescence: 0.7, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 500], clearcoat: 1, envMapIntensity: 1.8, specularIntensity: 1 });
+    const bubbleGeo = new THREE.SphereGeometry(1, 40, 28);
+    const bubbles = [];
+    function addBubbles(i, list) {
+      list.forEach(([x, y, z, r], k) => {
+        const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+        b.scale.setScalar(r); b.position.set(x, y, z);
+        groups[i].add(b);
+        bubbles.push({ b, base: V(x, y, z), ph: k * 1.3 + i });
+      });
+    }
+    // soft bokeh dots behind each scene
+    function addBokeh(i, seed) {
+      const rnd = seeded(seed), N = 11;
+      const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const m4 = new THREE.Matrix4();
+      for (let k = 0; k < N; k++) {
+        const s = 0.5 + rnd() * 0.9;
+        m4.compose(V(-6 + rnd() * 12, -3 + rnd() * 6, -2.5 - rnd() * 4), new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(k, m4);
+        dots.setColorAt(k, rnd() < 0.7 ? new THREE.Color(1.1, 1.9, 4.2) : new THREE.Color(4, 1.9, 0.9));
+      }
+      groups[i].add(dots);
+    }
+
+    // ---------- small drawing helpers for the lecture cards ----------
+    const MINT = "#7df0c0", SKY = "#9ad0ff", ROSE = "#ff8fa3";
+    function imgIn(g, cv, x, y, w, h, alpha = 1, r = 26) { if (!cv) return; g.save(); g.globalAlpha *= alpha; rr(g, x, y, w, h, r); g.clip(); g.imageSmoothingEnabled = true; g.drawImage(cv, x, y, w, h); g.restore(); }
+    function tag(g, str, x, y, { color = ACCENT, size = 34 } = {}) {
+      g.save(); g.font = `700 ${size}px ${SANS}`; g.letterSpacing = "4px"; const tw = g.measureText(str).width; g.restore();
+      rr(g, x - 16, y - size * 1.05, tw + 30, size * 1.5, size * 0.75); g.fillStyle = "rgba(24,10,52,0.55)"; g.fill();
+      text(g, str, x, y, { size, weight: 700, color, spacing: 4 });
+    }
+    function pill(g, x, y, w, h, on, label, { size = 36, color = ACCENT } = {}) {
+      rr(g, x, y, w, h, h / 2); g.fillStyle = on ? color : "rgba(255,255,255,0.10)"; g.fill();
+      g.lineWidth = 2.5; g.strokeStyle = on ? color : "rgba(255,255,255,0.55)"; g.stroke();
+      text(g, label, x + w / 2, y + h / 2 + size * 0.36, { size, weight: 700, color: on ? "#2a1420" : "#fff", align: "center" });
+    }
+    const fmt = (v, d = 0) => v.toFixed(d);
+    // a glass card with a live canvas face, sliding in from depth like the objects of the sample scenes
+    function card(i, w, h, draw, pos, rot = V(0.03, -0.1, 0), opts = {}) {
+      const grp = new THREE.Group();
+      grp.add(glassPanel(w, h, 0.1, Math.min(0.26, h * 0.18), opts.mat || frosted()));
+      const ui = uiLayer(w, h, opts.ppu || 200, draw, { z: 0.125, step: i });
+      grp.add(ui.mesh);
+      mover(i, grp, pos, rot, { delay: opts.delay || 0, from: opts.from || V(0.6, -0.3, -2.0), turn: opts.turn ?? 0.5 });
+      return grp;
+    }
+    // text with no glass behind it (operators, captions), floating in the scene
+    function floatText(i, w, h, draw, pos) { const L = uiLayer(w, h, 200, draw, { step: i }); L.mesh.position.copy(pos); groups[i].add(L.mesh); return L; }
+    function caption(i, str, y = -2.25, at = 0.8) {
+      floatText(i, 10, 0.5, (g, w, h, s) => { const k = easeOutExpo(prog(s, at, at + 0.6)); if (k <= 0) return; text(g, str, w / 2, h / 2 + 16 + (1 - k) * 14, { size: 44, weight: 500, color: "rgba(255,255,255,0.9)", align: "center", alpha: k }); }, V(0.1, y, 0.35));
+    }
+    const op = (i, sym, pos, at) => floatText(i, 0.8, 0.8, (g, w, h, s) => { const k = easeOutBack(prog(s, at, at + 0.4)); if (k <= 0) return; g.save(); g.translate(w / 2, h / 2); g.scale(k, k); text(g, sym, 0, 30, { size: 96, weight: 700, color: ACCENT, align: "center" }); g.restore(); }, pos);
+
+    // ---------- the regression math: x = hours, y = score, ŷ = w·x (b = 0), MSE(w) = 7.5 (w − 20)² ----------
+    const XS = [1, 2, 3, 4], YS = [20, 40, 60, 80];
+    const LOSS = (w) => XS.reduce((a, x, i) => a + (w * x - YS[i]) ** 2, 0) / XS.length;
+    const GRAD = (w) => (2 * XS.reduce((a, x, i) => a + (w * x - YS[i]) * x, 0)) / XS.length;
+    const gdPath = (a, n, w0 = 10) => { const p = [w0]; for (let k = 0; k < n; k++) p.push(p[k] - a * GRAD(p[k])); return p; };
+    const f4 = (v) => (Math.abs(v) < 5e-5 ? 0 : v).toFixed(4);
+    let READY = false;
+
+    // a plot area on a canvas: grid, ticks, axis names; returns the value → pixel maps
+    function axes(g, x0, y0, pw, ph, xr, yr, { xt = [], yt = [], xl = "", yl = "", alpha = 1, yfmt = String } = {}) {
+      const X = (v) => x0 + ((v - xr[0]) / (xr[1] - xr[0])) * pw, Y = (v) => y0 + ph - ((v - yr[0]) / (yr[1] - yr[0])) * ph;
+      g.save(); g.globalAlpha *= alpha;
+      g.lineWidth = 1.5; g.strokeStyle = "rgba(255,255,255,0.13)";
+      yt.forEach((v) => { g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(x0 + pw, Y(v)); g.stroke(); text(g, yfmt(v), x0 - 14, Y(v) + 8, { size: 22, color: "rgba(255,255,255,0.6)", align: "right", font: MONO }); });
+      xt.forEach((v) => { g.beginPath(); g.moveTo(X(v), y0); g.lineTo(X(v), y0 + ph); g.stroke(); text(g, String(v), X(v), y0 + ph + 32, { size: 22, color: "rgba(255,255,255,0.6)", align: "center", font: MONO }); });
+      g.lineWidth = 2.5; g.strokeStyle = "rgba(255,255,255,0.65)";
+      g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0, y0 + ph); g.lineTo(x0 + pw, y0 + ph); g.stroke();
+      if (xl) text(g, xl, x0 + pw, y0 + ph - 14, { size: 24, weight: 600, color: "rgba(255,255,255,0.75)", align: "right" });
+      if (yl) text(g, yl, x0 + 14, y0 + 26, { size: 24, weight: 600, color: "rgba(255,255,255,0.75)" });
+      g.restore();
+      return { X, Y };
+    }
+    function dot(g, x, y, r, col, alpha = 1, glow = true) {
+      g.save(); g.globalAlpha *= alpha;
+      if (glow) { g.shadowColor = col; g.shadowBlur = r * 2.2; }
+      g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+      g.shadowBlur = 0; g.lineWidth = 2.5; g.strokeStyle = "rgba(255,255,255,0.9)"; g.stroke(); g.restore();
+    }
+    function seg(g, ax, ay, bx, by, col, lw = 4, dash = null) {
+      g.save(); if (dash) g.setLineDash(dash); g.lineWidth = lw; g.strokeStyle = col; g.lineCap = "round";
+      g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.restore();
+    }
+    function arrow(g, ax, ay, bx, by, col, lw = 4, head = 16) {
+      seg(g, ax, ay, bx, by, col, lw);
+      const a = Math.atan2(by - ay, bx - ax);
+      g.save(); g.fillStyle = col; g.beginPath(); g.moveTo(bx, by);
+      g.lineTo(bx - head * Math.cos(a - 0.45), by - head * Math.sin(a - 0.45)); g.lineTo(bx - head * Math.cos(a + 0.45), by - head * Math.sin(a + 0.45)); g.closePath(); g.fill(); g.restore();
+    }
+    // the loss curve, drawn from w0 to w1 (k: how much of it is drawn)
+    function curve(g, P, w0, w1, k = 1, col = ACCENT, lw = 5, clipY = null) {
+      g.save(); if (clipY) { g.beginPath(); g.rect(clipY[0], clipY[1], clipY[2], clipY[3]); g.clip(); }
+      g.lineWidth = lw; g.strokeStyle = col; g.lineJoin = "round"; g.shadowColor = col; g.shadowBlur = 14;
+      g.beginPath(); const N = 160, end = w0 + (w1 - w0) * k;
+      for (let j = 0; j <= N; j++) { const w = w0 + ((end - w0) * j) / N, x = P.X(w), y = P.Y(LOSS(w)); j ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke(); g.restore();
+    }
+    // mixed-colour text on one line: parts = [[str, colour], ...]
+    function runs(g, parts, x, y, { size = 40, weight = 700, font = SANS, align = "left", alpha = 1 } = {}) {
+      g.save(); g.globalAlpha *= alpha; g.font = `${weight} ${size}px ${font}`; g.textBaseline = "alphabetic"; g.textAlign = "left";
+      const fnt = (k) => `${weight} ${Math.round(size * k)}px ${font}`;
+      const wd = ([p, , k = 1]) => { g.font = fnt(k); return g.measureText(p).width; };
+      const tw = parts.reduce((n, pt) => n + wd(pt), 0);
+      let cx = align === "center" ? x - tw / 2 : align === "right" ? x - tw : x;
+      parts.forEach((pt) => { const [p, c, k = 1] = pt, ww = wd(pt); g.fillStyle = c; g.fillText(p, cx, y + (k < 1 ? size * 0.16 : 0)); cx += ww; });
+      g.restore(); return tw;
+    }
+    const appear = (s, at, d = 0.5) => easeOutExpo(prog(s, at, at + d));
+
+    // ===== STEP 01 · 선형회귀 — four points, one straight line (0–7 s) =====
+    {
+      stepLabel(0, "01", "선형회귀", "데이터에 가장 잘 맞는 직선 찾기", -4.9, 2.2);
+      card(0, 4.6, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "공부 시간과 점수", 40, 62, { color: SKY });
+        const P = axes(g, 110, 100, w - 170, h - 180, [0, 5.4], [0, 115], { xt: [1, 2, 3, 4, 5], yt: [0, 20, 40, 60, 80, 100], xl: "공부 시간 x", yl: "점수 y", alpha: appear(s, 0.2, 0.6) });
+        const k = smooth(prog(s, 2.3, 3.4));
+        if (k > 0) { g.save(); g.shadowColor = ACCENT; g.shadowBlur = 16; seg(g, P.X(0), P.Y(0), P.X(5.2 * k), P.Y(20 * 5.2 * k), ACCENT, 5); g.restore(); }
+        XS.forEach((x, i) => {
+          const a = easeOutBack(prog(s, 0.7 + i * 0.3, 1.1 + i * 0.3)); if (a <= 0) return;
+          dot(g, P.X(x), P.Y(YS[i]), 13 * a, SKY);
+          text(g, `(${x}, ${YS[i]})`, P.X(x) - 18, P.Y(YS[i]) - 22, { size: 24, weight: 600, font: MONO, align: "right", alpha: a });
+        });
+        const q = appear(s, 4.4, 0.6);
+        if (q > 0) {
+          seg(g, P.X(5), P.Y(14), P.X(5), P.Y(100), "rgba(255,255,255,0.5)", 2.5, [8, 8]);
+          dot(g, P.X(5), P.Y(100), 13, "rgba(255,255,255,0.25)", q, false);
+          text(g, "5시간이면?", P.X(5) - 20, P.Y(100) - 24, { size: 28, weight: 700, color: "#ffd27a", align: "right", alpha: q });
+        }
+      }, V(-2.45, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(0, 3.7, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "직선의 식", 40, 62);
+        runs(g, [["ŷ", MINT], [" = ", "#fff"], ["w", ACCENT], ["·", "#fff"], ["x", SKY], [" + ", "#fff"], ["b", ROSE]], w / 2, 178, { size: 84, weight: 800, font: 'Inter, sans-serif', align: "center", alpha: appear(s, 1.4, 0.6) });
+        const rows = [["x", SKY, "입력값", "공부 시간"], ["ŷ", MINT, "예측값", "예상 점수"], ["w", ACCENT, "가중치", "직선의 기울기"], ["b", ROSE, "편향", "y절편 · 위아래 위치"]];
+        rows.forEach(([sym, col, a, b], i) => {
+          const k = appear(s, 2.0 + i * 0.3); if (k <= 0) return;
+          const y = 268 + i * 72 + (1 - k) * 16;
+          g.save(); g.globalAlpha = k; rr(g, 40, y - 46, w - 80, 62, 18); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.restore();
+          text(g, sym, 80, y, { size: 40, weight: 800, color: col, align: "center", font: 'Inter, sans-serif', alpha: k });
+          text(g, a, 130, y, { size: 32, weight: 700, alpha: k });
+          text(g, b, w - 64, y, { size: 28, weight: 500, color: "rgba(255,255,255,0.75)", align: "right", alpha: k });
+        });
+        const k = appear(s, 4.0, 0.6);
+        runs(g, [["정답  ", "rgba(255,255,255,0.7)"], ["w = 20", ACCENT], ["  ·  ", "rgba(255,255,255,0.5)"], ["b = 0", ROSE]], w / 2, h - 30, { size: 34, weight: 700, align: "center", alpha: k });
+      }, V(2.5, -0.25, 0), V(0.03, -0.12, 0), { delay: 0.8 });
+      caption(0, "데이터 → 예측 → 오차 계산 → 기울기 수정 → 반복 학습", -2.3, 4.9);
+      addBokeh(0, 11);
+    }
+
+    // ===== STEP 02 · 예측해 보기 — start from w = 10, then slide w toward 20 (7–15 s) =====
+    const wS2 = (s) => 10 + 10 * smooth(prog(s, 4.4, 7.0));
+    {
+      stepLabel(1, "02", "예측해 보기", "처음엔 아무 값이나: w = 10, b = 0", -4.9, 2.2);
+      card(1, 4.5, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        const W2 = wS2(s);
+        tag(g, `ŷ = ${fmt(W2, 1)}x`, 40, 62, { color: MINT });
+        const P = axes(g, 110, 100, w - 170, h - 180, [0, 5], [0, 115], { xt: [1, 2, 3, 4], yt: [0, 20, 40, 60, 80, 100], xl: "x", yl: "y" });
+        seg(g, P.X(0), P.Y(0), P.X(5), P.Y(100), "rgba(255,255,255,0.28)", 3, [10, 10]);
+        text(g, "정답 y = 20x", P.X(4.95), P.Y(100) + 6, { size: 22, weight: 600, color: "rgba(255,255,255,0.5)", align: "right" });
+        const k = smooth(prog(s, 0.6, 1.4));
+        if (k > 0) { g.save(); g.shadowColor = MINT; g.shadowBlur = 14; seg(g, P.X(0), P.Y(0), P.X(5 * k), P.Y(W2 * 5 * k), MINT, 5); g.restore(); }
+        XS.forEach((x, i) => {
+          const e = appear(s, 1.4 + i * 0.3);
+          if (e > 0) {
+            const yp = W2 * x, top = P.Y(YS[i]), bot = P.Y(yp + (YS[i] - yp) * (1 - e));
+            seg(g, P.X(x), bot, P.X(x), lerp(bot, top, e), ROSE, 4);
+            if (YS[i] - yp > 1.5) text(g, `${fmt(YS[i] - yp, 0)}`, P.X(x) + 14, (P.Y(YS[i]) + P.Y(yp)) / 2 + 9, { size: 24, weight: 700, color: ROSE, font: MONO, alpha: e });
+            dot(g, P.X(x), P.Y(yp), 9, MINT, e);
+          }
+          dot(g, P.X(x), P.Y(YS[i]), 12, SKY);
+        });
+      }, V(-2.5, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(1, 3.8, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        const W2 = wS2(s), cols = [70, 230, 420, 620];
+        tag(g, "예측과 오차", 40, 62, { color: ROSE });
+        ["x", "실제 y", "예측 ŷ", "오차 y−ŷ"].forEach((c, j) => text(g, c, cols[j], 128, { size: 26, weight: 600, color: "rgba(255,255,255,0.6)", align: "center" }));
+        g.fillStyle = "rgba(255,255,255,0.2)"; g.fillRect(36, 142, w - 72, 2);
+        XS.forEach((x, i) => {
+          const k = appear(s, 1.0 + i * 0.25); if (k <= 0) return;
+          const y = 190 + i * 50, yp = W2 * x;
+          [[`${x}`, "#fff"], [`${YS[i]}`, SKY], [fmt(yp, 1), MINT], [fmt(YS[i] - yp, 1), ROSE]].forEach(([v, c], j) => text(g, v, cols[j], y, { size: 32, weight: 700, color: c, align: "center", font: MONO, alpha: k }));
+        });
+        // MSE readout and the w slider
+        const k = appear(s, 2.6, 0.6);
+        g.save(); g.globalAlpha = k;
+        text(g, "평균제곱오차 MSE", 40, 432, { size: 28, weight: 600, color: "rgba(255,255,255,0.7)" });
+        text(g, fmt(LOSS(W2), 1), w - 40, 440, { size: 60, weight: 800, color: ACCENT, align: "right", font: MONO });
+        const sx = 60, sw = w - 120, sy = 520, u = W2 / 40;
+        rr(g, sx, sy - 6, sw, 12, 6); g.fillStyle = "rgba(255,255,255,0.18)"; g.fill();
+        rr(g, sx, sy - 6, sw * u, 12, 6); g.fillStyle = ACCENT; g.fill();
+        [0, 10, 20, 30, 40].forEach((v) => text(g, `${v}`, sx + (sw * v) / 40, sy + 46, { size: 22, color: v === 20 ? MINT : "rgba(255,255,255,0.55)", align: "center", font: MONO }));
+        dot(g, sx + sw * u, sy, 17, "#fff", 1);
+        text(g, `w = ${fmt(W2, 1)}`, sx + sw * u, sy - 26, { size: 26, weight: 700, color: "#fff", align: "center", font: MONO });
+        g.restore();
+      }, V(2.45, -0.25, 0), V(0.03, -0.12, 0), { delay: 0.6 });
+      caption(1, "w가 20에 가까워질수록 직선이 점들을 지나고, 오차가 0으로 줄어듭니다", -2.3, 4.6);
+      addBokeh(1, 22);
+    }
+
+    // ===== STEP 03 · 손실함수 — the four errors become squares, their mean is the MSE (15–22 s) =====
+    {
+      stepLabel(2, "03", "손실함수 MSE", "예측이 얼마나 틀렸는지 하나의 숫자로", -4.9, 2.2);
+      const SQ_AT = [0.8, 1.3, 1.8, 2.3], SQC = [SKY, MINT, "#ffd27a", ROSE];
+      card(2, 4.1, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "오차를 제곱하면 정사각형", 40, 62, { color: ACCENT });
+        // equal pixel scale on both axes so the squares are true squares
+        const ph = h - 180, sc = ph / 90, pw = 5.4 * 20 * sc;
+        const P = axes(g, 100, 100, pw, ph, [0, 5.4], [0, 90], { xt: [1, 2, 3, 4, 5], yt: [0, 20, 40, 60, 80], xl: "x", yl: "y" });
+        seg(g, P.X(0), P.Y(0), P.X(5.4), P.Y(54), MINT, 4);
+        XS.forEach((x, i) => {
+          const e = YS[i] - 10 * x, k = easeOutBack(prog(s, SQ_AT[i], SQ_AT[i] + 0.5));
+          if (k > 0) {
+            const side = e * sc * Math.max(0, k), x0 = P.X(x), y0 = P.Y(10 * x);
+            g.save(); g.fillStyle = SQC[i] + "40"; g.strokeStyle = SQC[i]; g.lineWidth = 3;
+            g.fillRect(x0, y0 - side, side, side); g.strokeRect(x0, y0 - side, side, side); g.restore();
+            text(g, `${e * e}`, x0 + side / 2, y0 - side / 2 + 10, { size: Math.max(14, Math.min(30, side * 0.45)), weight: 800, color: "#fff", align: "center", font: MONO, alpha: clamp(k) });
+          }
+          dot(g, P.X(x), P.Y(YS[i]), 11, SKY);
+          dot(g, P.X(x), P.Y(10 * x), 8, MINT);
+        });
+      }, V(-2.6, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(2, 3.8, 3.1, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "계산", 40, 62);
+        XS.forEach((x, i) => {
+          const e = YS[i] - 10 * x, k = appear(s, SQ_AT[i] + 0.2); if (k <= 0) return;
+          const y = 140 + i * 56;
+          text(g, `${x}시간`, 50, y, { size: 28, weight: 600, color: "rgba(255,255,255,0.7)", alpha: k });
+          runs(g, [[`${e}²`, SQC[i]], [" = ", "rgba(255,255,255,0.6)"], [`${e * e}`, "#fff"]], w - 50, y, { size: 36, weight: 700, font: MONO, align: "right", alpha: k });
+        });
+        const k1 = appear(s, 3.2), k2 = appear(s, 4.0, 0.7);
+        g.fillStyle = `rgba(255,255,255,${0.25 * k1})`; g.fillRect(40, 380, w - 80, 2);
+        runs(g, [["(100+400+900+1600)", "rgba(255,255,255,0.85)"], [" ÷ 4", ACCENT]], w / 2, 432, { size: 32, weight: 600, font: MONO, align: "center", alpha: k1 });
+        runs(g, [["MSE", "rgba(255,255,255,0.75)"], [" = ", "rgba(255,255,255,0.6)"], ["750", ACCENT]], w / 2, 540, { size: 82, weight: 800, font: 'Inter, sans-serif', align: "center", alpha: k2 });
+      }, V(2.25, -0.25, 0), V(0.03, -0.12, 0), { delay: 0.6 });
+      caption(2, "제곱하는 이유 ① +와 − 오차가 서로 상쇄되지 않게  ② 큰 오차에 더 큰 벌점", -2.3, 4.9);
+      addBokeh(2, 33);
+    }
+
+    // ===== STEP 04 · 경사하강법 — the U-shaped loss, a mountain to walk down (22–29.5 s) =====
+    const W_TABLE = [0, 5, 10, 15, 20, 25, 30, 40];
+    {
+      stepLabel(3, "04", "경사하강법", "손실이 줄어드는 쪽으로 한 걸음씩", -4.9, 2.2);
+      card(3, 4.6, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "w에 따른 손실 MSE", 40, 62, { color: ACCENT });
+        const P = axes(g, 120, 96, w - 180, h - 176, [0, 40], [0, 3300], { xt: [0, 10, 20, 30, 40], yt: [0, 1000, 2000, 3000], xl: "가중치 w", yl: "MSE" });
+        curve(g, P, 0, 40, smooth(prog(s, 2.0, 3.1)));
+        W_TABLE.forEach((wv, i) => {
+          const k = easeOutBack(prog(s, 0.5 + i * 0.16, 0.9 + i * 0.16)); if (k <= 0) return;
+          dot(g, P.X(wv), P.Y(LOSS(wv)), 10 * k, "#fff", 1, false);
+          if (wv === 20 || wv === 0 || wv === 40) return;
+          const lab = `${LOSS(wv)}`;
+          text(g, lab, P.X(wv) + (wv < 20 ? 14 : -14), P.Y(LOSS(wv)) - 14, { size: 22, weight: 600, font: MONO, align: wv < 20 ? "left" : "right", color: "rgba(255,255,255,0.8)", alpha: clamp(k) });
+        });
+        // the ball walks down with α = 0.01 (×0.85 each step)
+        const r = s - 3.6;
+        if (r > 0) {
+          const n = r * 3.2, wb = 20 - 10 * Math.pow(0.85, n), yb = P.Y(LOSS(wb)), sl = GRAD(wb);
+          const dx = 4, x1 = P.X(wb - dx), x2 = P.X(wb + dx), y1 = P.Y(LOSS(wb) - sl * dx), y2 = P.Y(LOSS(wb) + sl * dx);
+          seg(g, x1, y1, x2, y2, "rgba(255,255,255,0.7)", 3, [8, 6]);
+          dot(g, P.X(wb), yb, 16, "#ffd27a", appear(s, 3.6, 0.3));
+          text(g, `w = ${fmt(wb, 2)}`, w - 44, 62, { size: 32, weight: 800, font: MONO, align: "right", color: "#ffd27a" });
+        }
+        const v = appear(s, 5.6, 0.6);
+        if (v > 0) { seg(g, P.X(20), P.Y(2750), P.X(20), P.Y(120), MINT, 2.5, [8, 8]); text(g, "골짜기 바닥 = 최적 w = 20", P.X(20), P.Y(2850), { size: 28, weight: 700, color: MINT, align: "center", alpha: v }); }
+      }, V(-2.35, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(3, 3.8, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "산에서 내려가기", 40, 62, { color: "#ffd27a" });
+        // a small mountain silhouette with a walker
+        g.save(); g.globalAlpha = appear(s, 0.6, 0.6);
+        const mx = 40, my = 92, mw = w - 80, mh = 120;
+        g.beginPath(); g.moveTo(mx, my + mh);
+        for (let j = 0; j <= 60; j++) { const u = j / 60, hgt = Math.pow(2 * u - 1, 2); g.lineTo(mx + u * mw, my + mh - hgt * (mh - 8)); }
+        g.lineTo(mx + mw, my + mh); g.closePath();
+        const gr = g.createLinearGradient(0, my, 0, my + mh); gr.addColorStop(0, "rgba(255,210,122,0.45)"); gr.addColorStop(1, "rgba(255,210,122,0.05)"); g.fillStyle = gr; g.fill();
+        const wu = 0.5 - 0.25 * Math.pow(0.85, Math.max(0, s - 3.6) * 3.2);
+        dot(g, mx + wu * mw, my + mh - Math.pow(2 * wu - 1, 2) * (mh - 8) - 10, 10, "#ffd27a");
+        g.restore();
+        const rows = [["현재 위치", "현재 w"], ["산의 높이", "손실 (오차)"], ["경사", "기울기 · 미분값"], ["걸음 크기", "학습률 α"], ["골짜기 바닥", "최적의 w"]];
+        rows.forEach(([a, b], i) => {
+          const k = appear(s, 1.0 + i * 0.35); if (k <= 0) return;
+          const y = 262 + i * 66 + (1 - k) * 14;
+          g.save(); g.globalAlpha = k; rr(g, 40, y - 44, w - 80, 58, 16); g.fillStyle = "rgba(255,255,255,0.07)"; g.fill(); g.restore();
+          text(g, a, 64, y, { size: 30, weight: 700, alpha: k });
+          text(g, "→", w / 2 + 6, y, { size: 30, weight: 700, color: ACCENT, align: "center", alpha: k });
+          text(g, b, w - 64, y, { size: 30, weight: 600, color: i === 4 ? MINT : "rgba(255,255,255,0.85)", align: "right", alpha: k });
+        });
+      }, V(2.55, -0.25, 0), V(0.03, -0.12, 0), { delay: 0.6 });
+      caption(3, "기울기가 음수면 오른쪽으로, 양수면 왼쪽으로 — 언제나 아래쪽으로 이동", -2.35, 4.4);
+      addBokeh(3, 44);
+    }
+
+    // ===== STEP 05 · 가중치 수정 공식 — one update from w = 10 to 11.5 (29.5–36.5 s) =====
+    {
+      stepLabel(4, "05", "가중치 수정", "새 w = 이전 w − 학습률 × 기울기", -4.9, 2.2);
+      card(4, 4.6, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "업데이트 공식", 40, 62);
+        runs(g, [["w", "#fff"], ["new", "rgba(255,255,255,0.6)", 0.5], [" = ", "#fff"], ["w", "#fff"], ["old", "rgba(255,255,255,0.6)", 0.5], [" − ", ACCENT], ["α", "#ffd27a"], [" · ", "#fff"], ["dL/dw", ROSE]], w / 2, 170, { size: 66, weight: 800, font: 'Inter, sans-serif', align: "center", alpha: appear(s, 0.4, 0.6) });
+        const lines = [
+          [[["L(w)", "#fff"], [" = 7.5 (w − 20)²", "rgba(255,255,255,0.85)"]], 1.3],
+          [[["L′(w)", ROSE], [" = 15 (w − 20)", "rgba(255,255,255,0.85)"]], 1.9],
+          [[["L′(10)", ROSE], [" = 15 × (10 − 20) = ", "rgba(255,255,255,0.85)"], ["−150", ROSE]], 2.6],
+          [[["w", "#fff"], [" = 10 − ", "rgba(255,255,255,0.85)"], ["0.01", "#ffd27a"], [" × (", "rgba(255,255,255,0.85)"], ["−150", ROSE], [")", "rgba(255,255,255,0.85)"]], 3.4],
+        ];
+        lines.forEach(([parts, at], i) => { const k = appear(s, at); if (k > 0) runs(g, parts, 60, 262 + i * 66 + (1 - k) * 12, { size: 36, weight: 600, font: MONO, alpha: k }); });
+        const k = easeOutBack(prog(s, 4.2, 4.7));
+        if (k > 0) { g.save(); g.translate(w - 60, h - 46); g.scale(k, k); runs(g, [["= ", "rgba(255,255,255,0.7)"], ["11.5", MINT]], 0, 0, { size: 70, weight: 800, font: 'Inter, sans-serif', align: "right" }); g.restore(); }
+      }, V(-2.4, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(4, 3.7, 3.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "w = 10 에서의 기울기", 40, 62, { color: ROSE });
+        const P = axes(g, 110, 100, w - 160, h - 190, [0, 30], [0, 1600], { xt: [0, 10, 20, 30], yt: [0, 500, 1000, 1500], xl: "w", yl: "MSE" });
+        curve(g, P, 0, 30, 1, ACCENT, 4, [110, 100, w - 160, h - 190]);
+        const kt = smooth(prog(s, 1.9, 2.8)), dx = 4.5 * kt;
+        if (kt > 0) {
+          seg(g, P.X(10 - dx), P.Y(750 + 150 * dx), P.X(10 + dx), P.Y(750 - 150 * dx), ROSE, 4);
+          text(g, "접선의 기울기 = −150", P.X(1), P.Y(180), { size: 26, weight: 700, color: ROSE, alpha: kt });
+        }
+        const km = smooth(prog(s, 4.2, 5.0)), wb = 10 + 1.5 * km;
+        dot(g, P.X(10), P.Y(750), 10, "rgba(255,255,255,0.35)", 1, false);
+        dot(g, P.X(wb), P.Y(LOSS(wb)), 15, "#ffd27a");
+        const ka = appear(s, 3.6, 0.5);
+        if (ka > 0) {
+          arrow(g, P.X(10), P.Y(750) - 46, P.X(10) + 150 * ka, P.Y(750) - 46, MINT, 4, 16);
+          text(g, "+1.5 (오른쪽으로)", P.X(10) + 6, P.Y(750) - 66, { size: 26, weight: 700, color: MINT, alpha: ka });
+        }
+      }, V(2.5, -0.25, 0), V(0.03, -0.12, 0), { delay: 0.6 });
+      caption(4, "기울기가 음수 → w를 키우고 · 기울기가 양수 → w를 줄입니다", -2.35, 5.0);
+      addBokeh(4, 55);
+    }
+
+    // ===== STEP 06 · 학습률 — four step sizes on the same curve, epoch by epoch (36.5–44.5 s) =====
+    const LRS = [[0.001, "매우 느린 학습", SKY], [0.01, "안정적", MINT], [0.1, "좌우로 이동하며 수렴", "#ffd27a"], [0.15, "너무 커서 발산", ROSE]];
+    const epochAt = (s) => clamp((s - 1.2) * 1.9, 0, 12);
+    const PATHS = LRS.map(([a]) => gdPath(a, 13));
+    {
+      stepLabel(5, "06", "학습률", "한 걸음의 크기가 학습을 바꾼다", -4.9, 2.2);
+      LRS.forEach(([a, verdict, col], j) => {
+        card(5, 2.62, 2.05, (g, w, h, s) => {
+          glassFace(g, 3, 3, w - 6, h - 6, 38);
+          text(g, `α = ${a}`, 32, 56, { size: 34, weight: 800, font: MONO, color: col });
+          const P = axes(g, 40, 82, w - 80, h - 172, [-6, 46], [0, 3600], {});
+          const box = [40, 82, w - 80, h - 172];
+          curve(g, P, -6, 46, 1, "rgba(255,255,255,0.45)", 3, box);
+          const u = epochAt(s), n = Math.floor(u), f = smooth(u - n), path = PATHS[j];
+          g.save(); g.beginPath(); g.rect(...box); g.clip();
+          for (let k = 0; k < n; k++) seg(g, P.X(path[k]), P.Y(LOSS(path[k])), P.X(path[k + 1]), P.Y(LOSS(path[k + 1])), col, 3);
+          for (let k = 0; k <= n; k++) dot(g, P.X(path[k]), P.Y(LOSS(path[k])), 5, col, 0.8, false);
+          const wb = lerp(path[n], path[n + 1], f), lb = lerp(LOSS(path[n]), LOSS(path[n + 1]), f);
+          if (s > 1.2) seg(g, P.X(path[n]), P.Y(LOSS(path[n])), P.X(wb), P.Y(lb), col, 3);
+          g.restore();
+          const bx = clamp(P.X(wb), box[0], box[0] + box[2]), by = clamp(P.Y(lb), box[1], box[1] + box[3]);
+          dot(g, bx, by, 12, col);
+          text(g, `${n}회`, 32, h - 34, { size: 28, weight: 700, font: MONO, color: "rgba(255,255,255,0.8)" });
+          const out = Math.abs(path[n] - 20) > 26;
+          text(g, out ? "w → 발산!" : `w = ${fmt(path[n], 2)}`, w - 32, h - 34, { size: 28, weight: 700, font: MONO, align: "right", color: out ? ROSE : "#fff" });
+          const kv = appear(s, 4.6 + j * 0.25);
+          if (kv > 0) { g.save(); g.globalAlpha = kv; g.font = `700 24px ${SANS}`; const tw = g.measureText(verdict).width; rr(g, w - 40 - tw - 24, 26, tw + 24, 40, 20); g.fillStyle = col; g.fill(); g.restore(); text(g, verdict, w - 52, 55, { size: 24, weight: 700, color: "#21122e", align: "right", alpha: kv }); }
+        }, V(-4.05 + j * 2.7, 0.2, 0), V(0.03, 0.1 - j * 0.066, 0), { delay: 0.1 + j * 0.15 });
+      });
+      // the counters of the α = 0.01 run, as in the simulator
+      card(5, 10.8, 1.2, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 36);
+        const n = Math.floor(epochAt(s)), wv = PATHS[1][n], gv = GRAD(wv), nx = wv - 0.01 * gv;
+        const items = [["학습 횟수", `${n}회`, "#fff"], ["현재 가중치", f4(wv), MINT], ["현재 오차", f4(LOSS(wv)), ACCENT], ["미분값", f4(gv), ROSE]];
+        items.forEach(([a, b, c], i) => { const x = 50 + i * 300; text(g, a, x, 70, { size: 26, weight: 600, color: "rgba(255,255,255,0.65)" }); text(g, b, x, 140, { size: 44, weight: 800, color: c, font: MONO }); });
+        text(g, "α = 0.01 · 다음 가중치 계산", 1270, 70, { size: 26, weight: 600, color: "rgba(255,255,255,0.65)" });
+        runs(g, [[f4(wv), "#fff"], [" − 0.01 × (", "rgba(255,255,255,0.7)"], [f4(gv), ROSE], [") = ", "rgba(255,255,255,0.7)"], [f4(nx), MINT]], 1270, 136, { size: 34, weight: 700, font: MONO });
+      }, V(0, -1.75, 0.05), V(0.02, 0, 0), { delay: 0.5 });
+      addBokeh(5, 66);
+    }
+
+    // ===== STEP 07 · 파이썬 코드 — NumPy, 100 epochs, w → 20 (44.5–51.5 s) =====
+    const CODE = [
+      "import numpy as np",
+      "",
+      "x = np.array([1, 2, 3, 4])      # 공부 시간",
+      "y = np.array([20, 40, 60, 80])  # 점수",
+      "w, lr, epochs = 10.0, 0.01, 100",
+      "",
+      "for epoch in range(epochs):",
+      "    y_pred = w * x",
+      "    error = y_pred - y",
+      "    loss = np.mean(error ** 2)",
+      "    gradient = 2 * np.mean(error * x)",
+      "    w -= lr * gradient",
+      "    if epoch % 10 == 0:",
+      "        print(epoch, round(w, 4), round(loss, 4))",
+      "",
+      "print(\"5시간 예측:\", w * 5)",
+    ];
+    const OUT = (() => { const o = []; let w = 10; for (let e = 0; e < 100; e++) { const l = LOSS(w); w -= 0.01 * GRAD(w); if (e % 10 === 0) o.push([e, w, l]); } return { lines: o, w }; })();
+    const KW = /^(import|as|for|in|if|print|range|round)$/;
+    function codeLine(g, str, x, y, size, alpha) {
+      g.save(); g.globalAlpha *= alpha; g.font = `500 ${size}px ${MONO}`; g.textBaseline = "alphabetic"; g.textAlign = "left";
+      const ci = str.indexOf("#"), body = ci >= 0 ? str.slice(0, ci) : str, cm = ci >= 0 ? str.slice(ci) : "";
+      let cx = x;
+      body.split(/(\s+|"[^"]*"|[A-Za-z_]+|\d+\.?\d*|[^\sA-Za-z_\d"]+)/).filter(Boolean).forEach((tk) => {
+        g.fillStyle = KW.test(tk) ? ACCENT : /^\d/.test(tk) ? SKY : /^"/.test(tk) ? MINT : /^(np|mean|array)$/.test(tk) ? "#ffd27a" : "rgba(255,255,255,0.92)";
+        g.fillText(tk, cx, y); cx += g.measureText(tk).width;
+      });
+      if (cm) { g.fillStyle = "rgba(255,255,255,0.45)"; g.font = `500 ${size}px ${SANS}`; g.fillText(cm, cx, y); }
+      g.restore();
+    }
+    {
+      stepLabel(6, "07", "파이썬 코드", "NumPy로 100번 반복 학습", -4.9, 2.2);
+      card(6, 5.7, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40, { fill: "rgba(10,6,30,0.38)" });
+        [ROSE, "#ffd27a", MINT].forEach((c, i) => dot(g, 44 + i * 30, 40, 8, c, 0.9, false));
+        text(g, "gradient_descent.py", w / 2, 50, { size: 24, weight: 600, font: MONO, color: "rgba(255,255,255,0.6)", align: "center" });
+        CODE.forEach((l, i) => { const k = prog(s, 0.4 + i * 0.13, 0.6 + i * 0.13); if (k > 0) codeLine(g, l, 44, 104 + i * 34.5, 25, k); });
+        const cur = Math.min(CODE.length - 1, Math.floor((s - 0.4) / 0.13));
+        if (cur >= 0 && s < 3.0 && blink(s)) { g.fillStyle = ACCENT; g.fillRect(44 + 0, 104 + cur * 34.5 + 6, 14, 4); }
+      }, V(-2.15, -0.3, 0), V(0.03, 0.1, 0), { delay: 0.1 });
+      card(6, 3.45, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 40, { fill: "rgba(10,6,30,0.45)" });
+        tag(g, "실행 결과", 36, 60, { color: MINT, size: 30 });
+        text(g, "epoch    w        loss", 40, 116, { size: 22, weight: 600, font: MONO, color: "rgba(255,255,255,0.5)" });
+        OUT.lines.forEach(([e, wv, l], i) => {
+          const k = prog(s, 2.9 + i * 0.2, 3.0 + i * 0.2); if (k <= 0) return;
+          runs(g, [[String(e).padStart(3, " "), "rgba(255,255,255,0.7)"], ["   " + wv.toFixed(4).padStart(7, " "), MINT], ["   " + l.toFixed(4), "rgba(255,255,255,0.85)"]], 40, 154 + i * 33, { size: 23, weight: 500, font: MONO, alpha: k });
+        });
+        const k = easeOutBack(prog(s, 5.1, 5.6));
+        if (k > 0) {
+          g.save(); g.translate(w / 2, h - 52); g.scale(k, k);
+          rr(g, -(w - 80) / 2, -50, w - 80, 76, 24); g.fillStyle = "rgba(255,138,76,0.22)"; g.fill(); g.lineWidth = 2.5; g.strokeStyle = ACCENT; g.stroke();
+          runs(g, [["5시간 → ", "#fff"], [`${fmt(OUT.w * 5, 2)}점`, ACCENT]], 0, 2, { size: 40, weight: 800, align: "center" });
+          g.restore();
+        }
+      }, V(2.6, -0.3, 0), V(0.03, -0.12, 0), { delay: 0.7 });
+      caption(6, "반복할수록 w는 20에, 손실은 0에 가까워집니다 → 5시간 공부하면 약 100점", -2.4, 5.2);
+      addBokeh(6, 77);
+    }
+
+    // ===== STEP 08 · 전체 흐름 + 용어 정리 (51.5–58 s) =====
+    {
+      stepLabel(7, "08", "전체 흐름", "예측 → 오차 → 수정, 그리고 반복", -4.9, 2.2);
+      card(7, 4.1, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "학습 사이클", 40, 62, { color: ACCENT });
+        const cx = w / 2, cy = h / 2 + 34, R = 215;
+        const nodes = [["데이터", "x, y", SKY], ["예측", "ŷ = wx + b", MINT], ["오차 계산", "MSE", ACCENT], ["기울기 수정", "w − α·L′", ROSE], ["반복 학습", "Epoch", "#ffd27a"]];
+        const ang = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / nodes.length;
+        const ring = smooth(prog(s, 0.5, 1.6));
+        g.save(); g.lineWidth = 4; g.strokeStyle = "rgba(255,255,255,0.3)"; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + ring * Math.PI * 2); g.stroke(); g.restore();
+        if (s > 1.6) { const a = -Math.PI / 2 + ((s - 1.6) * 1.4) % (Math.PI * 2); dot(g, cx + R * Math.cos(a), cy + R * Math.sin(a), 11, ACCENT); }
+        nodes.forEach(([a, b, c], i) => {
+          const k = easeOutBack(prog(s, 0.6 + i * 0.22, 1.0 + i * 0.22)); if (k <= 0) return;
+          const x = cx + R * Math.cos(ang(i)), y = cy + R * Math.sin(ang(i));
+          g.save(); g.translate(x, y); g.scale(k, k);
+          rr(g, -105, -48, 210, 96, 30); g.fillStyle = "rgba(30,16,60,0.82)"; g.fill(); g.lineWidth = 3; g.strokeStyle = c; g.stroke();
+          text(g, a, 0, -6, { size: 30, weight: 800, align: "center" });
+          text(g, b, 0, 30, { size: 22, weight: 600, color: c, align: "center", font: MONO });
+          g.restore();
+        });
+      }, V(-3.0, -0.3, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      card(7, 5.1, 3.3, (g, w, h, s) => {
+        glassFace(g, 3, 3, w - 6, h - 6, 46);
+        tag(g, "용어 정리", 40, 62);
+        const terms = [["선형회귀", "데이터에 가장 잘 맞는 직선 찾기"], ["가중치", "직선의 기울기"], ["편향", "직선의 위아래 위치"], ["손실함수", "예측이 얼마나 틀렸는지 계산"], ["미분", "오차가 변하는 방향과 변화율"], ["학습률", "가중치를 얼마나 수정할지"], ["경사하강법", "오차가 작아지는 쪽으로 가중치 수정"], ["Epoch", "전체 데이터를 한 번 쓰는 학습 주기"]];
+        terms.forEach(([a, b], i) => {
+          const k = appear(s, 0.8 + i * 0.22); if (k <= 0) return;
+          const y = 140 + i * 63;
+          if (i % 2 === 0) { g.save(); g.globalAlpha = k; rr(g, 30, y - 42, w - 60, 60, 14); g.fillStyle = "rgba(255,255,255,0.06)"; g.fill(); g.restore(); }
+          text(g, a, 56, y, { size: 30, weight: 800, color: ACCENT, alpha: k });
+          text(g, b, 290, y, { size: 29, weight: 500, color: "rgba(255,255,255,0.9)", alpha: k });
+        });
+      }, V(2.15, -0.3, 0), V(0.03, -0.1, 0), { delay: 0.6 });
+      addBokeh(7, 88);
+    }
+
+
+    // ---------- a glowing tube that connects every scene, drawn as the story runs ----------
+    const tubeCurve = new THREE.CatmullRomCurve3([V(-7, -2.9, 3), ...SCENES.flatMap((p, i) => [V(p.x - 3.5, p.y - 2.9, p.z + 1.2), V(p.x + 3.5, p.y - 2.75, p.z + 0.6)]), V(112, -1.0, -16)], false, "catmullrom", 0.5);
+    const tubeMat = new THREE.ShaderMaterial({
+      uniforms: { uProgress: { value: 0 }, uAll: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform float uProgress; uniform float uAll; varying vec2 vUv;
+        void main(){
+          float u = vUv.x;
+          if (u > uProgress) discard;
+          float head = exp(-(uProgress - u) * 30.0);
+          vec3 body = vec3(1.0, 0.72, 0.52) * (0.65 + 0.35 * uAll);
+          vec3 hot = vec3(1.0, 0.66, 0.40) * 9.0;      // HDR so only the head blooms
+          gl_FragColor = vec4(body + hot * head, 1.0);
+        }`,
+    });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 2000, 0.04, 10, false), tubeMat);
+    scene.add(tube);
+    const tubeHead = glowSprite(new THREE.Color(1, 0.62, 0.38).multiplyScalar(3.5), 0.6);
+    scene.add(tubeHead);
+
+    // ---------- camera path: slow drift inside a scene, exponential whips between scenes ----------
+    function sceneCam(i, t) {
+      const [a, b] = SPANS[i], u = clamp((t - a) / (b - a));
+      const p = SCENES[i], dx = -0.3 + 0.6 * u;
+      return { pos: V(p.x + dx, p.y + 0.1 - 0.12 * u, p.z + 9.6 - 0.45 * u), look: V(p.x + dx * 0.5 + 0.1, p.y - 0.05, p.z) };
+    }
+    const MID = V(90, 0.4, -9);
+    function wideCam(w) { return { pos: V(MID.x - 1.5 + w * 1.2, MID.y + 7 + w * 0.6, MID.z + 37 + w * 3), look: V(MID.x, MID.y - 0.5, MID.z) }; }
+    const BOUNDS = SPANS.slice(0, -1).map(([, b]) => b), HALF = 0.5;
+    function blendCam(A, B, k) {
+      const pos = A.pos.clone().lerp(B.pos, k), look = A.look.clone().lerp(B.look, k);
+      const arc = Math.sin(Math.PI * k);
+      pos.y += arc * 1.6; pos.z += arc * 4.2; // pull back mid-flight
+      return { pos, look };
+    }
+    // how hard the camera is moving right now (0 at rest, 1 mid-whip) and which way it rolls
+    function camFx(t) {
+      if (t >= 57.8 && t < 58.9) return { w: Math.pow(Math.sin(Math.PI * prog(t, 57.8, 58.9)), 2) * 0.8, dir: 1 };
+      for (let i = 0; i < BOUNDS.length; i++) { const b = BOUNDS[i]; if (t > b - HALF && t < b + HALF) return { w: Math.pow(Math.sin((Math.PI * (t - (b - HALF))) / (2 * HALF)), 2), dir: i % 2 ? 1 : -1 }; }
+      return { w: 0, dir: 1 };
+    }
+    function camAt(t) {
+      if (t >= 57.8) return blendCam(sceneCam(7, 57.8), wideCam(prog(t, 58.9, 63)), expoInOut(prog(t, 57.8, 58.9)));
+      for (let i = 0; i < BOUNDS.length; i++) {
+        const b = BOUNDS[i];
+        if (t > b - HALF && t < b + HALF) return blendCam(sceneCam(i, b - HALF), sceneCam(i + 1, b + HALF), expoInOut((t - (b - HALF)) / (2 * HALF)));
+      }
+      let i = 0; while (i < SPANS.length - 1 && t >= SPANS[i][1]) i++; return sceneCam(i, t);
+    }
+
+    // ---------- glass ornaments, kept clear of the camera path and sight lines ----------
+    const ornaments = [];
+    {
+      const rnd = seeded(77);
+      const camSamples = [];
+      for (let t = 0; t <= DURATION; t += 0.1) camSamples.push(camAt(t).pos);
+      const sight = SCENES.map((p, i) => [sceneCam(i, (SPANS[i][0] + SPANS[i][1]) / 2).pos, p]);
+      sight.push([wideCam(0.5).pos, MID]);
+      // keep the step titles clear too
+      labels.forEach((l) => sight.push([sceneCam(l.i, (SPANS[l.i][0] + SPANS[l.i][1]) / 2).pos, groups[l.i].position.clone().add(l.base)]));
+      // distance to a sight line that runs from the camera through the target and on behind it (things far behind still overlap on screen)
+      const segDist = (p, a, b) => { const ab = b.clone().sub(a).multiplyScalar(4), t = clamp(p.clone().sub(a).dot(ab) / ab.lengthSq()); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
+      const ok = (p, r) => {
+        if (camSamples.some((c) => c.distanceTo(p) < 2.6 + r)) return false;
+        if (sight.some(([a, b], i) => segDist(p, a, b) < (i === SCENES.length ? 2.4 : 3.4) + r)) return false; // the wide shot
+        if (SCENES.some((s) => Math.abs(p.x - s.x) < 6.5 + r && Math.abs(p.y - s.y) < 3.2 + r && Math.abs(p.z - s.z) < 3 + r)) return false;
+        return true;
+      };
+      const place = (r) => { for (let k = 0; k < 500; k++) { const p = V(-10 + rnd() * 126, -5 + rnd() * 10, -24 + rnd() * 28); if (ok(p, r)) return p; } return null; };
+      const sphereMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.04, thickness: 1.4, ior: 1.52, iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [180, 620], envMapIntensity: 1.6, specularIntensity: 1 });
+      const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.12, thickness: 0.5, ior: 1.45, iridescence: 0.6, envMapIntensity: 1.5 });
+      const icoMat = new THREE.MeshPhysicalMaterial({ color: 0xf6f0ff, transmission: 1, roughness: 0.08, thickness: 0.9, ior: 1.5, flatShading: true, iridescence: 0.8, iridescenceIOR: 1.4, envMapIntensity: 1.6 });
+      const add = (geo, mat, r, n) => { for (let i = 0; i < n; i++) { const p = place(r); if (!p) continue; const m = new THREE.Mesh(geo, mat); m.position.copy(p); scene.add(m); ornaments.push({ m, base: p.clone(), ph: rnd() * 6.28, rs: V(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(0.6) }); } };
+      add(new THREE.IcosahedronGeometry(0.6, 0), icoMat, 0.6, 10);
+      const N = 90, dots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+      const cols = [[3.5, 1.6, 0.8], [2.4, 1.4, 4], [1.2, 2, 4], [3.5, 1.2, 2.2], [3, 3, 3]];
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < N; i++) {
+        const p = place(0.1) || V(0, -10, -30), s = 0.6 + rnd() * 1.2;
+        m4.compose(p, new THREE.Quaternion(), V(s, s, s));
+        dots.setMatrixAt(i, m4); dots.setColorAt(i, new THREE.Color(...cols[i % cols.length]));
+      }
+      scene.add(dots);
+    }
+
+    // ---------- post: bright pass, blur pyramid, composite ----------
+    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+    const quadScene = new THREE.Scene(); quadScene.add(quad);
+    const fsVert = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+    const brightMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uThreshold: { value: 1.15 }, uKnee: { value: 0.6 } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform float uThreshold; uniform float uKnee; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float l = max(c.r, max(c.g, c.b));
+          float w = clamp((l - uThreshold + uKnee) / (2.0 * uKnee), 0.0, 1.0); w = w * w;
+          gl_FragColor = vec4(c * max(w, step(uThreshold + uKnee, l)) * (l > uThreshold - uKnee ? 1.0 : 0.0), 1.0); }`,
+    });
+    const blurMat = new THREE.ShaderMaterial({
+      uniforms: { tSrc: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tSrc, vUv).rgb * 0.2270270270;
+          c += texture2D(tSrc, vUv + uDir * 1.3846153846).rgb * 0.3162162162; c += texture2D(tSrc, vUv - uDir * 1.3846153846).rgb * 0.3162162162;
+          c += texture2D(tSrc, vUv + uDir * 3.2307692308).rgb * 0.0702702703; c += texture2D(tSrc, vUv - uDir * 3.2307692308).rgb * 0.0702702703;
+          gl_FragColor = vec4(c, 1.0); }`,
+    });
+    const copyMat = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null } }, vertexShader: fsVert, fragmentShader: `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tSrc, vUv).rgb, 1.0); }` });
+
+    // overlay drawn in screen space for the reveal (fixed to the camera)
+    const hud = document.createElement("canvas"); hud.width = W; hud.height = H;
+    const hg = hud.getContext("2d");
+    const hudTex = new THREE.CanvasTexture(hud); // sampled as-is (already display colours)
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHdr: { value: null }, tB0: { value: null }, tB1: { value: null }, tB2: { value: null }, tHud: { value: hudTex },
+        uBloom: { value: 0.5 }, uCA: { value: 0.0016 }, uZoom: { value: 0 }, uSeed: { value: 0 }, uRes: { value: new THREE.Vector2(RW, RH) },
+      },
+      vertexShader: fsVert,
+      fragmentShader: `uniform sampler2D tHdr, tB0, tB1, tB2, tHud; uniform float uBloom, uCA, uSeed, uZoom; uniform vec2 uRes; varying vec2 vUv;
+        // Khronos PBR Neutral tone mapping
+        vec3 neutral(vec3 c){
+          const float start = 0.76, desat = 0.15;
+          float x = min(c.r, min(c.g, c.b)); float off = x < 0.08 ? x - 6.25 * x * x : 0.04; c -= off;
+          float peak = max(c.r, max(c.g, c.b)); if (peak < start) return c;
+          const float d = 1.0 - start; float np = 1.0 - d * d / (peak + d - start); c *= np / peak;
+          float g = 1.0 - 1.0 / (desat * (peak - np) + 1.0); return mix(c, vec3(np), g);
+        }
+        vec3 toSRGB(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+        float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        void main(){
+          vec2 dir = vUv - 0.5; float r2 = dot(dir, dir);
+          vec2 off = dir * uCA * (0.4 + 3.0 * r2);
+          vec3 c = vec3(0.0), bloom = vec3(0.0);
+          // radial zoom blur + sideways smear while the camera whips between scenes (one tap when at rest)
+          int taps = uZoom > 0.01 ? 14 : 1;
+          for (int i = 0; i < 14; i++) {
+            if (i >= taps) break;
+            float f = float(i) / 13.0;
+            vec2 uv = 0.5 + dir * (1.0 - uZoom * 0.16 * f) - vec2(uZoom * 0.045 * f, 0.0);
+            c += vec3(texture2D(tHdr, uv + off).r, texture2D(tHdr, uv).g, texture2D(tHdr, uv - off).b);  // chromatic aberration
+            bloom += texture2D(tB0, uv).rgb * 0.55 + texture2D(tB1, uv).rgb * 0.35 + texture2D(tB2, uv).rgb * 0.3;
+          }
+          c /= float(taps); bloom /= float(taps);
+          c += bloom * (uBloom + uZoom * 0.6);
+          c += vec3(1.0, 0.55, 0.3) * pow(uZoom, 3.0) * 0.06 * (1.0 - smoothstep(0.0, 0.5, length(dir)));  // warm flash at the fastest point
+          c = toSRGB(neutral(c));
+          vec4 h = texture2D(tHud, vUv);
+          c = mix(c, h.rgb, h.a);                         // camera-fixed overlay
+          c *= mix(1.0, smoothstep(0.95, 0.25, sqrt(r2) * 1.25), 0.38);   // vignette
+          c += (hash(vUv * uRes + uSeed) - 0.5) * 0.045;                   // film grain
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    function pass(mat, target) { quad.material = mat; renderer.setRenderTarget(target); renderer.render(quadScene, quadCam); }
+
+
+    // ---------- 정리 · Reveal overlay (58–63 s) ----------
+    let hudBlank = true;
+    function drawHud(t) {
+      const r = t - 58.1;
+      if (r < 0.2) { if (!hudBlank) { hg.clearRect(0, 0, W, H); hudTex.needsUpdate = true; hudBlank = true; } return; }
+      hudBlank = false;
+      hg.clearRect(0, 0, W, H);
+      const dim = smooth(prog(r, 0.3, 1.2)) * 0.76;
+      hg.fillStyle = `rgba(6,5,14,${dim})`; hg.fillRect(0, 0, W, H);
+      const k1 = easeOutExpo(prog(r, 0.7, 1.3)), k2 = easeOutExpo(prog(r, 0.9, 1.6));
+      text(hg, "SUMMARY · 정리", W / 2, 300 - (1 - k1) * 24, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 12, alpha: k1 });
+      hg.save(); hg.globalAlpha = k2; hg.translate(0, (1 - k2) * 40);
+      hg.font = `900 132px Inter, ${SANS}`; hg.letterSpacing = "-2px";
+      const parts = [["w ", "#fff"], ["←", ACCENT], [" w ", "#fff"], ["−", ACCENT], [" α", "#ffd27a"], ["·", "#fff"], ["L′(w)", ROSE]];
+      let x = W / 2 - parts.reduce((n, [p]) => n + hg.measureText(p).width, 0) / 2;
+      hg.textBaseline = "alphabetic"; hg.textAlign = "left";
+      parts.forEach(([p, c]) => { hg.fillStyle = c; hg.fillText(p, x, 480); x += hg.measureText(p).width; });
+      hg.restore();
+      const caps = [["선형회귀", "무엇을 찾을 것인가"], ["손실함수", "얼마나 틀렸는가"], ["경사하강법", "어떻게 정답에 가까워질 것인가"]];
+      caps.forEach(([a, b], i) => {
+        const k = easeOutExpo(prog(r, 1.3 + i * 0.25, 1.9 + i * 0.25)); if (k <= 0) return;
+        const bw = 520, bh = 150, bx = W / 2 - 820 + i * 560, by = 590 + (1 - k) * 30;
+        hg.save(); hg.globalAlpha = k;
+        rr(hg, bx, by, bw, bh, 40); hg.fillStyle = "rgba(255,255,255,0.12)"; hg.fill();
+        const sh = hg.createLinearGradient(0, by, 0, by + bh); sh.addColorStop(0, "rgba(255,255,255,0.22)"); sh.addColorStop(0.5, "rgba(255,255,255,0.02)"); hg.fillStyle = sh; hg.fill();
+        hg.lineWidth = 2.5; hg.strokeStyle = "rgba(255,255,255,0.75)"; hg.stroke();
+        hg.fillStyle = ACCENT; hg.beginPath(); hg.arc(bx + 50, by + 56, 11, 0, Math.PI * 2); hg.fill();
+        text(hg, a, bx + 80, by + 70, { size: 44, weight: 800 }); text(hg, b, bx + 80, by + 120, { size: 32, weight: 500, color: "rgba(255,255,255,0.85)" });
+        hg.restore();
+      });
+      const k4 = easeOutExpo(prog(r, 2.3, 2.9));
+      text(hg, "데이터 → 예측 → 오차 계산 → 기울기 수정 → 반복 학습", W / 2, 850, { size: 36, weight: 600, color: "rgba(255,255,255,0.85)", align: "center", alpha: k4 });
+      hudTex.needsUpdate = true;
+    }
+
+
+    // ---------- one frame, from t alone ----------
+    const look = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    function renderAt(tIn) {
+      const t = clamp(tIn, 0, DURATION);
+      const c = camAt(t);
+      camera.position.copy(c.pos); look.copy(c.look); camera.lookAt(look);
+      const fx = camFx(t);
+      camera.rotateZ(fx.w * 0.14 * fx.dir);                         // banked roll through the whip
+      camera.fov = 40 + 12 * fx.w; camera.updateProjectionMatrix(); // FOV punch: the world stretches past
+      finalMat.uniforms.uZoom.value = fx.w; finalMat.uniforms.uCA.value = 0.0016 + 0.014 * fx.w;
+      dome.position.copy(camera.position);
+      const local = STARTS.map((s0) => t - s0); // each scene runs on its own clock
+
+      // UI canvases
+      uiLayers.forEach((L) => {
+        if (!L.live && L.drawn) return;
+        L.g.clearRect(0, 0, L.w, L.h);
+        if (READY || !L.live) L.draw(L.g, L.w, L.h, L.step >= 0 ? local[L.step] : 0);
+        L.tex.needsUpdate = true;
+        L.drawn = true;
+      });
+
+      // objects: enter from depth with a turn, then float and sway
+      movers.forEach((m) => {
+        const s = local[m.i] - m.delay;
+        const k = easeOutExpo(prog(s, -0.3, 0.8)), out = 1 - k;
+        const bob = Math.sin(t * 1.15 + m.ph) * 0.06, sway = Math.sin(t * 0.7 + m.ph) * 0.05, nod = Math.sin(t * 0.9 + m.ph) * 0.025;
+        m.obj.position.set(m.pos.x + m.from.x * out, m.pos.y + m.from.y * out + bob, m.pos.z + m.from.z * out);
+        m.obj.rotation.set(m.rot.x + nod + out * 0.25, m.rot.y + sway + out * m.turn, m.rot.z + out * -0.08);
+        m.obj.scale.setScalar(Math.max(0.001, m.delay > 0 ? easeOutBack(prog(s, 0, 0.45)) : 1));
+      });
+      // labels slide in from the left and fade up
+      labels.forEach((l) => {
+        const k = easeOutExpo(prog(local[l.i], -0.15, 0.6));
+        l.mesh.position.set(l.base.x - (1 - k) * 0.8, l.base.y + Math.sin(t * 0.8 + l.i) * 0.03, l.base.z);
+        l.mesh.material.opacity = k;
+      });
+      glows.forEach((gl) => { gl.sprite.material.opacity = gl.at(t); gl.sprite.visible = gl.sprite.material.opacity > 0.001; });
+
+      // connecting tube: grows with the story, head glows
+      const p = clamp(t / 58.1);
+      tubeMat.uniforms.uProgress.value = p;
+      tubeMat.uniforms.uAll.value = prog(t, 58.1, 59.1);
+      tubeHead.position.copy(tubeCurve.getPointAt(Math.max(0.0001, p)));
+      tubeHead.material.opacity = 1 - prog(t, 58.1, 58.9);
+
+      // glass drifts
+      bubbles.forEach((b) => b.b.position.set(b.base.x + Math.sin(t * 0.5 + b.ph) * 0.08, b.base.y + Math.sin(t * 0.9 + b.ph) * 0.12, b.base.z));
+      ornaments.forEach((o) => { o.m.position.set(o.base.x, o.base.y + Math.sin(t * 0.6 + o.ph) * 0.18, o.base.z); o.m.rotation.set(o.rs.x * t + o.ph, o.rs.y * t, o.rs.z * t); });
+
+      drawHud(t);
+
+      // render: scene -> HDR (MSAA) -> bloom pyramid -> composite
+      renderer.setRenderTarget(hdrRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+      brightMat.uniforms.tSrc.value = hdrRT.texture; pass(brightMat, bloomLevels[0].a);
+      bloomLevels.forEach((L, i) => {
+        if (i > 0) { copyMat.uniforms.tSrc.value = bloomLevels[i - 1].a.texture; pass(copyMat, L.a); }
+        const w = L.a.width, h = L.a.height;
+        blurMat.uniforms.tSrc.value = L.a.texture; blurMat.uniforms.uDir.value.set(1 / w, 0); pass(blurMat, L.b);
+        blurMat.uniforms.tSrc.value = L.b.texture; blurMat.uniforms.uDir.value.set(0, 1 / h); pass(blurMat, L.a);
+      });
+      finalMat.uniforms.tHdr.value = hdrRT.texture;
+      finalMat.uniforms.tB0.value = bloomLevels[0].a.texture;
+      finalMat.uniforms.tB1.value = bloomLevels[1].a.texture;
+      finalMat.uniforms.tB2.value = bloomLevels[2].a.texture;
+      finalMat.uniforms.uSeed.value = Math.round(t * FPS) * 7.13 % 1000;
+      pass(finalMat, null);
+    }
+
+    // ---------- start: fonts first, then play (or hold one frame with ?t=) ----------
+    window.renderAt = renderAt;
+    window.DURATION = DURATION; window.FPS = FPS;
+    window.ready = (async () => {
+      try {
+        await Promise.race([
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 124px "Noto Sans KR"`, "가각간값강거걸것게겨결경계고골곱곳공과귀균그글기까꾼나남내너널높누눕눗느는니다닥답대더데동되됩드들듭따떻또라래러려력렴렷렸로록률른를름리릭린림마만맞매먼며면명무미바반발밝방배번벌법변보복본부분블빛사산상새생서선셈손쇄수숫습시식실썬쓰씩아안않약양어언얼업없엇에엔영예오와왜왼용우운울워원위유율으은을음의이인입자작잘장재저적전절점접정제져조좌주준줄중지직진질집짜쪽찍차찾책처체쳐최추측치커코크큰클키택터트틀파편펼평하학한할함해행향현형화회횟흐힌"), document.fonts.load(`700 30px "Noto Sans KR"`, "가각간값강거걸것게겨결경계고골곱곳공과귀균그글기까꾼나남내너널높누눕눗느는니다닥답대더데동되됩드들듭따떻또라래러려력렴렷렸로록률른를름리릭린림마만맞매먼며면명무미바반발밝방배번벌법변보복본부분블빛사산상새생서선셈손쇄수숫습시식실썬쓰씩아안않약양어언얼업없엇에엔영예오와왜왼용우운울워원위유율으은을음의이인입자작잘장재저적전절점접정제져조좌주준줄중지직진질집짜쪽찍차찾책처체쳐최추측치커코크큰클키택터트틀파편펼평하학한할함해행향현형화회횟흐힌"), document.fonts.load(`500 30px "Noto Sans KR"`, "가각간값강거걸것게겨결경계고골곱곳공과귀균그글기까꾼나남내너널높누눕눗느는니다닥답대더데동되됩드들듭따떻또라래러려력렴렷렸로록률른를름리릭린림마만맞매먼며면명무미바반발밝방배번벌법변보복본부분블빛사산상새생서선셈손쇄수숫습시식실썬쓰씩아안않약양어언얼업없엇에엔영예오와왜왼용우운울워원위유율으은을음의이인입자작잘장재저적전절점접정제져조좌주준줄중지직진질집짜쪽찍차찾책처체쳐최추측치커코크큰클키택터트틀파편펼평하학한할함해행향현형화회횟흐힌")]),
+          new Promise((r) => setTimeout(r, 3000)),
+        ]);
+      } catch (e) { /* system fonts are fine */ }
+      READY = true;
+      uiLayers.forEach((L) => (L.drawn = false));
+      // warm-up: visit every scene once so shaders, textures and transmission buffers exist
+      // before the first real frame; after this, the same t always gives the same pixels
+      for (const wt of [3, 11, 18, 26, 33, 40, 48, 55, 61, 0]) renderAt(wt);
+      renderAt(0);
+    })();
+
+    // ---------- playback and the time bar ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob");
+    const timeEl = document.getElementById("time"), playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
+    if (params.get("ui") === "0") bar.style.display = "none"; // hidden, but still wired up
+    const SEGMENTS = [["01 선형회귀", 0, 7], ["02 예측", 7, 15], ["03 손실", 15, 22], ["04 경사하강", 22, 29.5], ["05 수정 공식", 29.5, 36.5], ["06 학습률", 36.5, 44.5], ["07 코드", 44.5, 51.5], ["08 흐름·용어", 51.5, 58], ["정리", 58, 63]];
+    document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(2).padStart(5, "0")} / ${DURATION.toFixed(2)}`;
+      track.setAttribute("aria-valuenow", t.toFixed(2));
+      SEGMENTS.forEach(([, a, b], i) => {
+        segEls[i].querySelector("i").style.width = `${clamp((t - a) / (b - a)) * 100}%`;
+        segEls[i].classList.toggle("on", t >= a && t < b);
+      });
+      // knob sits on the matching point of the segmented track (segments are separated by 3px gaps)
+      const r = track.getBoundingClientRect(), gaps = 3 * (SEGMENTS.length - 1);
+      const idx = SEGMENTS.findIndex(([, a, b]) => t >= a && t <= b);
+      knob.style.left = `${(t / DURATION) * (r.width - gaps) + Math.max(0, idx) * 3}px`;
+    }
+    function setPlaying(v) {
+      playing = v;
+      playBtn.setAttribute("aria-label", v ? "Pause" : "Play");
+      playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      wake();
+    }
+    function seek(t) { clockT = clamp(t, 0, DURATION); renderAt(clockT); updateBar(clockT); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
+    track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); showHint(); };
+    track.addEventListener("pointerup", endScrub);
+    track.addEventListener("pointercancel", endScrub);
+    track.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / FPS)); }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / FPS)); }
+    });
+    playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.03) clockT = 0; else if (atStop()) clockT += 0.04; setPlaying(!playing); showHint(); });
+    // presenter mode: playback stops when a scene has finished; a click (or Enter / PageDown / →) moves on
+    const STOPS_ON = params.get("stops") !== "0";
+    const STOPS = [...BOUNDS.map((b) => b - HALF - 0.02), 57.5, DURATION];
+    const nextEl = document.getElementById("next"), nextText = document.getElementById("nextText");
+    if (params.get("ui") === "0") nextEl.style.display = "none";
+    const atStop = () => STOPS_ON && !playing && STOPS.some((s) => Math.abs(clockT - s) < 0.03);
+    function showHint() {
+      const on = atStop();
+      nextText.textContent = clockT >= DURATION - 0.03 ? "클릭하면 처음부터" : clockT >= 57.4 ? "클릭하면 정리로" : "클릭하면 다음 장면으로";
+      nextEl.classList.toggle("show", on);
+    }
+    function next() {
+      if (!STOPS_ON) { setPlaying(!playing); return; }
+      if (clockT >= DURATION - 0.03) { seek(0); setPlaying(true); }
+      else if (playing) { const s = STOPS.find((x) => x > clockT + 0.03); seek(s); setPlaying(false); } // finish this scene now
+      else { if (atStop()) clockT += 0.04; setPlaying(true); }
+      showHint();
+    }
+    canvas.addEventListener("click", next);
+    nextEl.addEventListener("click", next);
+    addEventListener("keydown", (ev) => {
+      if (ev.target === track) return;
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); showHint(); }
+      if (ev.code === "Enter" || ev.code === "PageDown") { ev.preventDefault(); next(); }
+      if (ev.code === "ArrowRight") { setPlaying(false); seek(clockT + 1 / FPS); }
+      if (ev.code === "ArrowLeft") { setPlaying(false); seek(clockT - 1 / FPS); }
+    });
+    // the bar hides while playing untouched, so it stays out of screen recordings
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing) bar.classList.add("hide"); }, 2500); }
+    addEventListener("pointermove", wake);
+    addEventListener("pointerdown", wake);
+
+    window.ready.then(() => {
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); return; }
+      wake();
+      const tick = (now) => {
+        if (last !== null && playing) {
+          const nt = clockT + Math.min(0.1, (now - last) / 1000);
+          const stop = STOPS_ON ? STOPS.find((s) => clockT < s && nt >= s) : undefined;
+          if (stop !== undefined) { clockT = stop; renderAt(clockT); updateBar(clockT); setPlaying(false); showHint(); }
+          else clockT = nt % DURATION;
+        }
+        last = now;
+        if (playing) { renderAt(clockT); updateBar(clockT); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
