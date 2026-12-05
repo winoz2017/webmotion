@@ -355,15 +355,16 @@
       if (i > 0 && t < SHOTS[i].a + 0.9) { const A = SHOTS[i - 1].f(SHOTS[i].a), B = SHOTS[i].f(t), k = expoInOut(prog(t, SHOTS[i].a, SHOTS[i].a + 0.9)); return { pos: A.pos.lerp(B.pos, k), target: A.target.lerp(B.target, k) }; }
       return SHOTS[i].f(t);
     }
-    const user = { yaw: 0, pitch: 0, zoom: 1, vyaw: 0, vpitch: 0, returning: false };
-    const NO_USER = { yaw: 0, pitch: 0, zoom: 1 };
+    const user = { yaw: 0, pitch: 0, zoom: 1, vyaw: 0, vpitch: 0, returning: false, pan: new THREE.Vector3(), target: new THREE.Vector3() };
+    const NO_USER = { yaw: 0, pitch: 0, zoom: 1, pan: new THREE.Vector3(), target: new THREE.Vector3() };
     function placeCamera(c, u) {
-      const off = c.pos.clone().sub(c.target);
+      const off = c.pos.clone().sub(c.target), target = c.target.clone().add(u.pan);
+      target.y = Math.max(target.y, groundY(target.x, target.z));
       const sph = new THREE.Spherical().setFromVector3(off);
       sph.theta += u.yaw; sph.phi = clamp(sph.phi - u.pitch, 0.02, 1.45); sph.radius *= u.zoom;
-      const pos = c.target.clone().add(new THREE.Vector3().setFromSpherical(sph));
-      pos.y = Math.max(pos.y, groundY(pos.x, pos.z) + 10); // never inside a hill
-      camera.position.copy(pos); camera.lookAt(c.target);
+      const pos = target.clone().add(new THREE.Vector3().setFromSpherical(sph));
+      pos.y = Math.max(pos.y, groundY(pos.x, pos.z) + Math.min(10, 2 + sph.radius * 0.15)); // never inside a hill
+      camera.position.copy(pos); camera.lookAt(target); u.target.copy(target);
     }
 
     // ---------- HUD ----------
@@ -550,24 +551,47 @@
     addEventListener("keydown", (e) => { if (e.target === track) return; if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); } });
     const pointers = new Map(); let pinch = 0, lastTap = 0, downAt = null;
     const span = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    const setZoom = (z) => { user.zoom = clamp(z, 0.5, 1.8); if (!playing) draw(); };
-    canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(user.zoom * Math.exp(e.deltaY * 0.0012)); }, { passive: false });
-    canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pointers.size === 2) pinch = span(); downAt = { x: e.clientX, y: e.clientY, time: performance.now() }; user.vyaw = user.vpitch = 0; user.returning = false; canvas.classList.add("drag"); });
+    // the ground point under a screen point (terrain first, the sheet's plane as a fallback)
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), sheetPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -10);
+    function groundAt(cx, cy) {
+      const r = canvas.getBoundingClientRect(); ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera); const hit = ray.intersectObject(terrain, false)[0];
+      return hit ? hit.point : ray.ray.intersectPlane(sheetPlane, new THREE.Vector3());
+    }
+    const clampPan = () => { user.pan.x = clamp(user.pan.x, -400, 400); user.pan.z = clamp(user.pan.z, -560, 560); user.pan.y = 0; };
+    // zoom toward the point under the fingers / cursor: that point stays put while the view closes in on it
+    function zoomAt(cx, cy, factor) {
+      const z0 = user.zoom, z1 = clamp(z0 * factor, 0.04, 2.2); if (z1 === z0) return;
+      const P = cx == null ? null : groundAt(cx, cy);
+      if (P) { const k = 1 - z1 / z0; user.pan.x += (P.x - user.target.x) * k; user.pan.z += (P.z - user.target.z) * k; clampPan(); }
+      user.zoom = z1; if (!playing) draw();
+    }
+    const setZoom = (z) => zoomAt(null, null, z / user.zoom);
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+    addEventListener("keydown", (e) => { if (e.key === "+" || e.key === "=") zoomAt(innerWidth / 2, innerHeight / 2, 0.8); if (e.key === "-" || e.key === "_") zoomAt(innerWidth / 2, innerHeight / 2, 1.25); });
+    const mid = () => { const [a, b] = [...pointers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    let lastMid = null;
+    canvas.addEventListener("pointerdown", (e) => { try { canvas.setPointerCapture(e.pointerId); } catch (_) {} pointers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (pointers.size === 2) { pinch = span(); lastMid = mid(); } downAt = { x: e.clientX, y: e.clientY, time: performance.now() }; user.vyaw = user.vpitch = 0; user.returning = false; canvas.classList.add("drag"); });
     canvas.addEventListener("pointermove", (e) => {
       const p = pointers.get(e.pointerId); if (!p) return;
-      if (pointers.size >= 2) { p.x = e.clientX; p.y = e.clientY; const d = span(); if (pinch > 0) setZoom(user.zoom * (pinch / d)); pinch = d; return; }
+      if (pointers.size >= 2) { // two fingers: pinch zooms toward their midpoint, moving them together pans the map
+        p.x = e.clientX; p.y = e.clientY; const d = span(), m = mid();
+        if (lastMid) { const A = groundAt(lastMid.x, lastMid.y), B = groundAt(m.x, m.y); if (A && B) { user.pan.x -= B.x - A.x; user.pan.z -= B.z - A.z; clampPan(); } }
+        if (pinch > 0 && d > 0) zoomAt(m.x, m.y, pinch / d); else if (!playing) draw();
+        pinch = d; lastMid = m; return;
+      }
       const k = 3 / canvas.getBoundingClientRect().height;
       user.vyaw = -(e.clientX - p.x) * k; user.vpitch = (e.clientY - p.y) * k; user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.6, 0.6);
       p.x = e.clientX; p.y = e.clientY; if (!playing) draw();
     });
     canvas.addEventListener("pointerup", (e) => {
-      pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; if (!pointers.size) canvas.classList.remove("drag");
+      pointers.delete(e.pointerId); if (pointers.size < 2) { pinch = 0; lastMid = null; } if (!pointers.size) canvas.classList.remove("drag");
       if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8 && performance.now() - downAt.time < 300) {
         const now = performance.now(); if (now - lastTap < 320) { user.returning = true; lastTap = 0; } else lastTap = now; // double tap: back to the t camera
       }
       downAt = null;
     });
-    canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; canvas.classList.remove("drag"); });
+    canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = 0; lastMid = null; canvas.classList.remove("drag"); });
     let idle;
     function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing && !pointers.size) bar.classList.add("hide"); }, 3000); }
     ["pointermove", "pointerdown", "keydown", "wheel"].forEach((ev) => addEventListener(ev, wake, { passive: true }));
@@ -579,7 +603,7 @@
       const tick = (now) => {
         const dt = last === null ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
         if (!pointers.size) { user.yaw += user.vyaw; user.pitch = clamp(user.pitch + user.vpitch, -0.6, 0.6); user.vyaw *= 0.93; user.vpitch *= 0.93; }
-        if (user.returning) { user.yaw *= 0.88; user.pitch *= 0.88; user.zoom += (1 - user.zoom) * 0.12; if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) < 0.002) { user.yaw = user.pitch = 0; user.zoom = 1; user.returning = false; } }
+        if (user.returning) { user.yaw *= 0.88; user.pitch *= 0.88; user.zoom += (1 - user.zoom) * 0.12; user.pan.multiplyScalar(0.88); if (Math.abs(user.yaw) + Math.abs(user.pitch) + Math.abs(user.zoom - 1) + user.pan.length() * 0.001 < 0.002) { user.yaw = user.pitch = 0; user.zoom = 1; user.pan.set(0, 0, 0); user.returning = false; } }
         if (playing) clockT = (clockT + dt) % DURATION;
         draw();
         requestAnimationFrame(tick);
