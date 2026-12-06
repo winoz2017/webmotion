@@ -29,6 +29,21 @@
     .knob { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px #fff; pointer-events: none; }
     .time { flex: none; font: 500 13px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; min-width: 104px; text-align: right; }
     @media (max-width: 640px) { .seg { font-size: 0; padding: 0; } .time { min-width: 0; font-size: 11px; } .bar { gap: 8px; } }
+    /* phones: a slim bar pinned to the bottom of the screen, outside the picture where possible */
+    @media (max-width: 640px), (max-height: 500px) {
+      #frame { transform: none; left: 0; top: 0; right: 0; bottom: 0; margin: auto; width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); aspect-ratio: auto; }
+      .bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(4px, env(safe-area-inset-bottom)); width: calc(100% - 16px); max-width: 560px; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 10px; }
+      .bar button { width: 22px; height: 22px; border-radius: 7px; }
+      .bar button svg { width: 10px; height: 10px; }
+      .track { height: 10px; }
+      .segs { gap: 2px; }
+      .seg { font-size: 0; padding: 0; border-radius: 4px; line-height: 8px; }
+      .knob { top: -3px; bottom: -3px; width: 3px; }
+      .time { font-size: 9px; min-width: 0; }
+      .next { position: fixed; right: 8px; bottom: calc(max(4px, env(safe-area-inset-bottom)) + 32px); padding: 5px 10px 5px 8px; font-size: 11px; gap: 6px; }
+      .next i { width: 6px; height: 6px; }
+    }
+
   </style>
 </head>
 <body>
