@@ -338,29 +338,33 @@
       for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, tooth = box(0.14, 0.18, 0.14, gm, Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0, gear); tooth.rotation.z = a; }
       const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 20), darkMat); hole.rotation.x = Math.PI / 2; gear.add(hole);
     }
-    // big-data database: a cluster of six nodes; each order lives on one shard and is copied to two more
-    const dbp = platform(ST.db.x, ST.db.z, 2.9, GOLD);
+    // operational DB (PostgreSQL): three stacked disks, the orders the shop needs right now
+    const dbp = platform(ST.db.x, ST.db.z, 2.0, GOLD);
+    const opRings = [];
+    for (let i = 0; i < 3; i++) {
+      const y = 0.48 + i * 0.62;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.5, 48), frosted({ roughness: 0.3, attenuationColor: new THREE.Color(0xfff0c8), attenuationDistance: 1.2 }));
+      cyl.position.set(ST.db.x, y, ST.db.z); scene.add(cyl);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.97, 0.025, 8, 80), new THREE.MeshBasicMaterial({ color: hdr(GOLD, 1.2) }));
+      ring.rotation.x = Math.PI / 2; ring.position.set(ST.db.x, y + 0.25, ST.db.z); scene.add(ring); opRings.push(ring);
+    }
+    // big-data DB: a separate cluster of six nodes (sharding + replication), fed by Kafka, crunched by Spark
+    const BIG = "#c49bff";
+    const BD = V(33.5, 0, -12.5);
+    const bdp = platform(BD.x, BD.z, 2.9, BIG);
     const NODES = [];
-    [-0.75, 0.75].forEach((dz) => [-1.35, 0, 1.35].forEach((dx) => NODES.push(V(ST.db.x + dx, 0, ST.db.z + dz))));
+    [-0.75, 0.75].forEach((dz) => [-1.35, 0, 1.35].forEach((dx) => NODES.push(V(BD.x + dx, 0, BD.z + dz))));
     const dbRings = [];
-    NODES.forEach((p, n) => {
+    NODES.forEach((p) => {
       for (let i = 0; i < 3; i++) {
-        const y = 0.36 + i * 0.42;
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 40), frosted({ roughness: 0.3, attenuationColor: new THREE.Color(0xfff0c8), attenuationDistance: 1.0 }));
-        cyl.position.set(p.x, y, p.z); scene.add(cyl);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 40), frosted({ roughness: 0.3, attenuationColor: new THREE.Color(0xe4d4ff), attenuationDistance: 1.0 }));
+        cyl.position.set(p.x, 0.36 + i * 0.42, p.z); scene.add(cyl);
       }
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.02, 8, 64), new THREE.MeshBasicMaterial({ color: hdr(GOLD, 1.2) }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.02, 8, 64), new THREE.MeshBasicMaterial({ color: hdr(BIG, 1.2) }));
       ring.rotation.x = Math.PI / 2; ring.position.set(p.x, 1.4, p.z); scene.add(ring); dbRings.push(ring);
     });
     const WRITE = 4, REPL = [0, 2]; // node 4 (front middle) takes the write, nodes 0 and 2 keep copies
-    // big-data analytics: an event stream (Kafka) into a data lake, crunched by Spark, shown on a dashboard
-    const BD = V(33.5, 0, -12.5);
-    const bdp = platform(BD.x, BD.z, 2.4, "#c49bff");
-    const lake = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.55, 64), frosted({ roughness: 0.2, attenuationColor: new THREE.Color(0xb8d8ff), attenuationDistance: 0.8 }));
-    lake.position.set(BD.x, 0.45, BD.z); scene.add(lake);
-    const lakeTop = new THREE.Mesh(new THREE.CircleGeometry(1.45, 64), new THREE.MeshBasicMaterial({ color: hdr("#7fb4ff", 0.6), transparent: true, opacity: 0.8 }));
-    lakeTop.rotation.x = -Math.PI / 2; lakeTop.position.set(BD.x, 0.74, BD.z); scene.add(lakeTop);
-    const spark = new THREE.Group(); spark.position.set(BD.x, 2.0, BD.z); scene.add(spark);
+    const spark = new THREE.Group(); spark.position.set(BD.x, 2.6, BD.z); scene.add(spark);
     const sparkOrbs = [];
     for (let i = 0; i < 8; i++) { const o = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshBasicMaterial({ color: hdr(i % 2 ? "#ff9a5c" : "#ffd27a", 2.2) })); spark.add(o); sparkOrbs.push(o); }
     const sparkGlow = glowSprite(hdr("#ff9a5c", 0.8), 2.4); spark.add(sparkGlow);
@@ -370,8 +374,8 @@
     stationLabel("인터넷", "전 세계 컴퓨터를 잇는 길", SKY, V(ST.net.x, ST.net.y + 3.2, ST.net.z));
     stationLabel("React", "프론트엔드 · 컴포넌트 화면", MINT, V(ST.fe.x - 2.6, 1.5, ST.fe.z + 0.3));
     stationLabel("FastAPI", "백엔드 · Python API 서버", ACCENT, V(ST.be.x, 4.05, ST.be.z));
-    stationLabel("빅데이터 DB", "분산 클러스터 · 샤딩 + 복제", GOLD, V(ST.db.x - 2.9, 1.1, ST.db.z + 1.5));
-    stationLabel("빅데이터 분석", "Kafka → 데이터 레이크 → Spark", "#c49bff", V(BD.x - 3.0, 1.4, BD.z + 0.6));
+    stationLabel("DB · PostgreSQL", "운영 DB · 지금 쓰는 데이터", GOLD, V(ST.db.x, 2.95, ST.db.z));
+    stationLabel("빅데이터 DB", "분산 클러스터 · Spark 분석", BIG, V(BD.x - 1.0, 0.9, BD.z + 3.1));
 
     // ---------- the roads: cables and links between the stations ----------
     const curveOf = (pts) => new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.4);
@@ -379,10 +383,10 @@
       pcNet: curveOf([V(0, 1.86, -0.46), V(0.7, 1.4, -0.6), V(1.0, 1.12, -0.6), V(1.6, 0.25, -0.8), V(3.4, 0.25, -1.4), V(6.5, 1.8, -2.4), V(9.6, 3.4, -3)]),
       netFe: curveOf([V(14.4, 3.6, -2.6), V(17.5, 3.4, 0.5), V(20.4, 2.6, 3.2), V(21.3, 2.0, 3.8)]),
       netBe: curveOf([V(14.4, 3.4, -3.4), V(18.5, 3.2, -4.6), V(22.2, 2.2, -4.5), V(23.1, 1.6, -4.4)]),
-      beDb: curveOf([V(25.3, 1.4, -4.4), V(28, 1.9, -4.0), V(31.5, 1.9, -3.8), V(33.6, 1.6, -3.75)]),
-      rep0: curveOf([V(ST.db.x, 1.6, ST.db.z + 0.75), V(ST.db.x - 0.7, 2.4, ST.db.z), V(ST.db.x - 1.35, 1.6, ST.db.z - 0.75)]),
-      rep2: curveOf([V(ST.db.x, 1.6, ST.db.z + 0.75), V(ST.db.x + 0.7, 2.4, ST.db.z), V(ST.db.x + 1.35, 1.6, ST.db.z - 0.75)]),
-      kafka: curveOf([V(24.6, 0.9, -5.2), V(26.8, 1.3, -8.2), V(29.8, 1.4, -11.0), V(32.0, 1.1, -12.3), V(BD.x, 1.0, BD.z)]),
+      beDb: curveOf([V(25.3, 1.4, -4.4), V(28, 1.9, -4.2), V(31.5, 1.6, -4.4), V(33.1, 1.2, -4.4)]),
+      rep0: curveOf([V(BD.x, 1.6, BD.z + 0.75), V(BD.x - 0.7, 2.4, BD.z), V(BD.x - 1.35, 1.6, BD.z - 0.75)]),
+      rep2: curveOf([V(BD.x, 1.6, BD.z + 0.75), V(BD.x + 0.7, 2.4, BD.z), V(BD.x + 1.35, 1.6, BD.z - 0.75)]),
+      kafka: curveOf([V(24.6, 0.9, -5.2), V(26.8, 1.3, -8.2), V(29.8, 1.4, -11.0), V(31.8, 1.6, -11.0), V(BD.x, 1.6, BD.z + 0.75)]),
     };
     Object.entries(PATH).forEach(([name, c]) => {
       if (name === "kafka") { scene.add(new THREE.Mesh(new THREE.TubeGeometry(c, 160, 0.13, 16, false), frosted({ roughness: 0.15, thickness: 0.2, attenuationColor: new THREE.Color(0xe6d6ff) }))); return; }
@@ -423,10 +427,10 @@
     // [route, start, end, label, colour, scale]
     makePacket("GET burger.shop", SKY, [R_REQ, 6.3, 11.2]);
     makePacket("POST /api/orders", SKY, [R_API, 25.3, 29.2]);
-    makePacket("INSERT → 샤드 5", GOLD, [R_SQL, 32.4, 34.4]);
-    makePacket("복제 1", GOLD, [R_REP0, 34.8, 35.8]);
-    makePacket("복제 2", GOLD, [R_REP2, 34.8, 35.8]);
-    makePacket("event: order#1024", "#c49bff", [R_KAFKA, 46.4, 48.6]);
+    makePacket("SQL INSERT", GOLD, [R_SQL, 32.4, 34.4]);
+    makePacket("event: order#1024", BIG, [R_KAFKA, 46.4, 48.6]);
+    makePacket("복제 1", BIG, [R_REP0, 48.9, 49.8]);
+    makePacket("복제 2", BIG, [R_REP2, 48.9, 49.8]);
     makePacket("저장 완료 #1024", GOLD, [R_SQLBACK, 36.6, 38.4]);
     makePacket("200 OK · #1024", MINT, [R_RES, 39.3, 44.0]);
     // the page files that the frontend server sends back: three glass panes
@@ -450,8 +454,8 @@
       ["async def create_order(o: Order):", "Pydantic 검증 ✓", 29.9],
       ["    user = verify(token)", "로그인 확인 ✓", 30.4],
       ["    total = 6500 + 2000", "8,500원", 30.9],
-      ["    await cluster.insert(o)", "빅데이터 DB 저장", 32.2],
-      ['    await kafka.send("orders", o)', "분석용 이벤트", 46.2],
+      ["    await db.insert(o)", "운영 DB 저장", 32.2],
+      ['    await kafka.send("orders", o)', "빅데이터 DB로", 46.2],
       ['    return {"orderId": 1024}', "JSON 응답", 39.0],
     ];
     label3d(4.4, 2.2, (g, w, h, s) => {
@@ -467,38 +471,47 @@
         if (note && on) text(g, note, w - 36, y, { size: 28, weight: 700, color: MINT, align: "right", alpha: appear(s, at, 0.4) });
       });
     }, V(ST.be.x + 3.4, 2.7, ST.be.z + 0.8), { live: true });
-    const ORDERS = [["…", "…", "…", "…"], [1023, "감자튀김", "샤드 2", "2,500"], [1024, "치즈버거+콜라", "샤드 5", "8,500"]];
+    const ORDERS = [[1022, "콜라", 2, "4,000"], [1023, "감자튀김", 1, "2,500"], [1024, "치즈버거+콜라", 1, "8,500"]];
     label3d(3.6, 1.6, (g, w, h, s) => {
-      const k = appear(s, 33.6, 0.5) * (1 - prog(s, 45.4, 46.0)); if (k <= 0) return;
+      const k = appear(s, 33.6, 0.5); if (k <= 0) return;
       g.globalAlpha = k;
       glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: GOLD, lw: 4, fill: "rgba(20,12,48,0.6)" });
-      text(g, "orders · 분산 저장", 40, 66, { size: 42, weight: 900, color: GOLD });
-      text(g, s > 35.8 ? "복제본 3개 ✓" : "", w - 40, 66, { size: 32, weight: 800, color: MINT, align: "right" });
-      ["id", "메뉴", "위치", "합계"].forEach((c, j) => text(g, c, [40, 170, 470, 620][j], 116, { size: 30, weight: 700, color: "rgba(255,255,255,0.6)" }));
+      text(g, "orders 테이블 · PostgreSQL", 40, 66, { size: 40, weight: 900, color: GOLD });
+      ["id", "메뉴", "수량", "합계"].forEach((c, j) => text(g, c, [40, 170, 470, 620][j], 116, { size: 30, weight: 700, color: "rgba(255,255,255,0.6)" }));
       ORDERS.forEach((r, i) => {
         const a = i === 2 ? appear(s, 35.3, 0.5) : 1; if (a <= 0) return;
         const y = 168 + i * 56;
         if (i === 2) { rr(g, 26, y - 40, w - 52, 54, 14); g.fillStyle = `rgba(125,240,192,${0.28 * a})`; g.fill(); }
         r.forEach((v, j) => text(g, String(v), [40, 170, 470, 620][j], y, { size: 32, weight: 700, font: j === 1 ? SANS : MONO, alpha: a }));
       });
-    }, V(ST.db.x + 3.6, 2.6, ST.db.z + 0.4), { live: true });
+    }, V(ST.db.x + 3.2, 2.5, ST.db.z + 0.7), { live: true });
     // the live dashboard fed by Spark
     label3d(3.6, 2.1, (g, w, h, s) => {
-      const k = appear(s, 47.6, 0.6); if (k <= 0) return;
+      const k = appear(s, 49.4, 0.6); if (k <= 0) return;
       g.globalAlpha = k;
       glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: "#c49bff", lw: 4, fill: "rgba(14,8,34,0.75)" });
       text(g, "실시간 매출 대시보드", 40, 64, { size: 40, weight: 900, color: "#d8c0ff" });
-      const n = Math.round(12479 + smooth(prog(s, 48.6, 49.4)) + Math.max(0, s - 49.4) * 37);
+      const n = Math.round(12479 + smooth(prog(s, 50.2, 50.8)) + Math.max(0, s - 50.8) * 37);
       text(g, "오늘 주문", 40, 128, { size: 30, weight: 600, color: "rgba(255,255,255,0.7)" });
       text(g, `${n.toLocaleString("ko-KR")}건`, w - 40, 134, { size: 50, weight: 900, color: "#fff", align: "right", font: MONO });
       const bars = [["치즈버거", 0.92, ACCENT], ["콜라", 0.74, SKY], ["감자튀김", 0.58, GOLD]];
       bars.forEach(([nm, v, c], i) => {
-        const y = 190 + i * 70, bw = (w - 260) * v * easeOutExpo(prog(s, 48.0 + i * 0.25, 49.2 + i * 0.25));
+        const y = 190 + i * 70, bw = (w - 260) * v * easeOutExpo(prog(s, 49.8 + i * 0.25, 51.0 + i * 0.25));
         text(g, nm, 40, y + 34, { size: 30, weight: 700 });
         rr(g, 200, y + 6, Math.max(8, bw), 40, 12); g.fillStyle = c; g.fill();
       });
-      text(g, "#1024 반영됨 · Spark 집계", w - 40, h - 26, { size: 26, weight: 700, color: MINT, align: "right", alpha: appear(s, 49.4, 0.4) });
+      text(g, "#1024 반영됨 · Spark 집계", w - 40, h - 26, { size: 26, weight: 700, color: MINT, align: "right", alpha: appear(s, 51.0, 0.4) });
     }, V(BD.x + 3.0, 2.9, BD.z + 3.2), { live: true });
+    // what the big-data DB holds: every order ever, split into shards with copies
+    label3d(3.2, 1.3, (g, w, h, s) => {
+      const k = appear(s, 48.7, 0.5); if (k <= 0) return;
+      g.globalAlpha = k;
+      glassFace(g, 3, 3, w - 6, h - 6, 36, { rim: BIG, lw: 4, fill: "rgba(14,8,34,0.75)" });
+      text(g, "누적 주문 3억 건", 36, 62, { size: 40, weight: 900, color: "#d8c0ff" });
+      text(g, "#1024 → 샤드 5 저장", 36, 120, { size: 32, weight: 700 });
+      text(g, s > 49.8 ? "복제본 3개 ✓" : "복제 중…", 36, 170, { size: 32, weight: 700, color: MINT });
+      text(g, "샤딩 · 복제", w - 36, 170, { size: 28, weight: 600, color: "rgba(255,255,255,0.6)", align: "right" });
+    }, V(BD.x - 3.2, 3.2, BD.z + 1.4), { live: true });
     // the event stream: many orders (not just ours) flowing through Kafka into the lake
     const STREAM_N = 70;
     const stream = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial(), STREAM_N);
@@ -573,12 +586,12 @@
       [12, 19, "03", "프론트엔드 · React", "웹 서버가 React 앱(index.html · JS 번들 · CSS)을 보내 줍니다", [2]],
       [19, 25, "04", "React가 화면 그리기", "컴포넌트(<Header/> · <MenuItem/> · <OrderButton/>)로 화면 완성, ‘주문하기’ 클릭", [0, 2]],
       [25, 32, "05", "백엔드 · FastAPI", "POST /api/orders 도착 — Pydantic 검증 · 로그인 · 가격 계산 (Python)", [1, 3]],
-      [32, 39, "06", "빅데이터 DB", "주문을 한 샤드에 저장하고, 다른 노드 2곳에 복제해 잃어버리지 않게", [3, 4]],
+      [32, 39, "06", "DB · PostgreSQL", "FastAPI가 주문을 운영 DB에 바로 저장 — 지금 가게가 쓰는 데이터", [3, 4]],
       [39, 46, "07", "응답", "FastAPI가 JSON으로 답하고, React가 화면을 ‘주문 완료!’로 바꿉니다", [1, 0]],
-      [46, 53, "08", "빅데이터 분석", "주문 이벤트가 Kafka로 흘러 데이터 레이크에 쌓이고, Spark가 집계해 대시보드로", [3, 5]],
-      [53, 61, "09", "전체 흐름", "React → FastAPI → 빅데이터 DB, 그리고 분석까지", [0, 1, 2, 3, 4, 5]],
+      [46, 53, "08", "빅데이터 DB", "주문 이벤트가 Kafka로 따로 흘러가 분산 저장(샤딩 · 복제)되고, Spark가 분석", [3, 5]],
+      [53, 61, "09", "전체 흐름", "React → FastAPI → 운영 DB, 그리고 Kafka → 빅데이터 DB", [0, 1, 2, 3, 4, 5]],
     ];
-    const MAP = [["클라이언트", SKY], ["인터넷", SKY], ["React", MINT], ["FastAPI", ACCENT], ["빅데이터 DB", GOLD], ["분석", "#c49bff"]];
+    const MAP = [["클라이언트", SKY], ["인터넷", SKY], ["React", MINT], ["FastAPI", ACCENT], ["DB", GOLD], ["빅데이터 DB", "#c49bff"]];
 
     // ---------- camera: one shot per beat, packets followed in flight, soft blends between shots ----------
     const ease = (t, a, b) => smooth(clamp((t - a) / (b - a)));
@@ -596,7 +609,7 @@
       [32, 39, (t) => ({ pos: lerpV(V(29.6, 4.4, 7.6), V(32.2, 4.1, 7.2), prog(t, 32, 39)), look: V(31.9, 2.5, -4.4) })],
       [39, 44.2, follow(R_RES, 39.3, 44.0, (t) => lerpV(V(1.6, 3.0, 9.0), V(1.0, 1.0, 2.6), smooth(prog(t, 41.8, 44.2))))],
       [44.2, 46, fixedShot(V(2.0, 2.45, 3.1), V(0, 1.55, -0.1))],
-      [46, 53, (t) => { const k = prog(t, 46, 53); return { pos: lerpV(V(28.4, 6.2, -0.2), V(30.4, 5.7, -1.0), k), look: V(34.4, 1.3, -11.6) }; }],
+      [46, 53, (t) => { const k = prog(t, 46, 53); return { pos: lerpV(V(25.6, 7.0, -2.8), V(27.0, 6.6, -3.6), k), look: V(34.0, 1.4, -12.0) }; }],
       [53, 61, (t) => { const k = prog(t, 53, 61); return { pos: lerpV(V(12, 13.5, 28), V(20, 15.5, 31), k), look: V(18, 0.6, -2.4) }; }],
     ];
     function camAt(t) {
@@ -717,19 +730,19 @@
         const k1 = easeOutExpo(prog(r, 0.2, 0.9)), k2 = easeOutExpo(prog(r, 0.5, 1.3));
         text(hg, "SUMMARY · 정리", W / 2, 250 - (1 - k1) * 24, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 12, alpha: k1 });
         hg.save(); hg.globalAlpha = k2; hg.font = `900 84px ${SANS}`; hg.letterSpacing = "-2px"; hg.textBaseline = "alphabetic";
-        const parts = [["React", MINT], [" → ", "#fff"], ["FastAPI", ACCENT], [" → ", "#fff"], ["빅데이터 DB", GOLD], [" → ", "#fff"], ["분석", "#c49bff"]];
+        const parts = [["React", MINT], [" → ", "#fff"], ["FastAPI", ACCENT], [" → ", "#fff"], ["DB", GOLD], [" + ", "#fff"], ["빅데이터 DB", "#c49bff"]];
         let x = W / 2 - parts.reduce((n, [p]) => n + hg.measureText(p).width, 0) / 2;
         parts.forEach(([p, c]) => { hg.fillStyle = c; hg.fillText(p, x, 400 + (1 - k2) * 30); x += hg.measureText(p).width; });
         hg.restore();
-        const caps = [["React", "컴포넌트로 화면을 그리는 프론트엔드", MINT], ["FastAPI", "Python으로 요청을 처리하는 백엔드", ACCENT], ["빅데이터 DB", "나눠 저장 · 복제 · 대량 분석", GOLD]];
+        const caps = [["React", "화면 (프론트엔드)", MINT], ["FastAPI", "처리 (백엔드)", ACCENT], ["DB · PostgreSQL", "지금 쓰는 데이터", GOLD], ["빅데이터 DB", "쌓인 기록 · 대량 분석", "#c49bff"]];
         caps.forEach(([a2, b2, c], j) => {
-          const kk = easeOutExpo(prog(r, 1.1 + j * 0.25, 1.7 + j * 0.25)); if (kk <= 0) return;
-          const bw = 500, bx = W / 2 - 790 + j * 540, by = 470 + (1 - kk) * 30;
+          const kk = easeOutExpo(prog(r, 1.1 + j * 0.22, 1.7 + j * 0.22)); if (kk <= 0) return;
+          const bw = 400, bx = W / 2 - 830 + j * 420, by = 470 + (1 - kk) * 30;
           glassBox(hg, bx, by, bw, 140, 38, kk);
-          hg.save(); hg.globalAlpha = kk; hg.fillStyle = c; hg.beginPath(); hg.arc(bx + 48, by + 54, 11, 0, Math.PI * 2); hg.fill(); hg.restore();
-          text(hg, a2, bx + 78, by + 68, { size: 42, weight: 800, alpha: kk }); text(hg, b2, bx + 78, by + 114, { size: 25, weight: 500, color: "rgba(255,255,255,0.85)", alpha: kk });
+          hg.save(); hg.globalAlpha = kk; hg.fillStyle = c; hg.beginPath(); hg.arc(bx + 44, by + 54, 11, 0, Math.PI * 2); hg.fill(); hg.restore();
+          text(hg, a2, bx + 72, by + 68, { size: 38, weight: 800, alpha: kk }); text(hg, b2, bx + 72, by + 114, { size: 27, weight: 500, color: "rgba(255,255,255,0.85)", alpha: kk });
         });
-        text(hg, "화면은 React, 처리는 FastAPI, 저장과 분석은 빅데이터 DB가 맡습니다", W / 2, 690, { size: 34, weight: 600, color: "rgba(255,255,255,0.88)", align: "center", alpha: easeOutExpo(prog(r, 2.0, 2.6)) });
+        text(hg, "운영 DB는 지금 필요한 데이터를 빠르게, 빅데이터 DB는 쌓인 기록을 크게 분석합니다", W / 2, 690, { size: 34, weight: 600, color: "rgba(255,255,255,0.88)", align: "center", alpha: easeOutExpo(prog(r, 2.0, 2.6)) });
       }
       hudTex.needsUpdate = true;
     }
@@ -780,11 +793,13 @@
       gear.rotation.z = -t * 0.4 - smooth(prog(t, 29.2, 32.2)) * 9 - smooth(prog(t, 36.5, 38.5)) * 4;
       beLeds.forEach((l, i) => l.material.color.copy(hdr(i % 3 ? MINT : ACCENT, beOn && Math.sin(t * 18 + i * 1.3) > 0 ? 2.8 : 0.7)));
       be.ring.material.color.copy(hdr(ACCENT, 2 + beOn * 3));
-      const wOn = prog(t, 34.2, 34.5) * (1 - prog(t, 36.6, 37.4)), rOn = prog(t, 35.6, 35.9) * (1 - prog(t, 36.8, 37.6)), dbOn = wOn;
-      dbRings.forEach((r, i) => { const on = i === WRITE ? wOn : REPL.includes(i) ? rOn : 0; r.material.color.copy(hdr(GOLD, 1.0 + on * (3.5 + 1.5 * Math.sin(t * 12)))); });
+      const dbOn = prog(t, 34.2, 34.6) * (1 - prog(t, 36.4, 37.2));
+      opRings.forEach((r, i) => r.material.color.copy(hdr(GOLD, 1.2 + dbOn * (3 + 2 * Math.sin(t * 12 - i * 1.4)))));
+      const wOn = prog(t, 48.4, 48.7) * (1 - prog(t, 51.5, 52.5)), rOn = prog(t, 49.6, 49.9) * (1 - prog(t, 51.5, 52.5));
+      dbRings.forEach((r, i) => { const on = i === WRITE ? wOn : REPL.includes(i) ? rOn : 0; r.material.color.copy(hdr(BIG, 1.0 + on * (3.5 + 1.5 * Math.sin(t * 12)))); });
       // analytics: React atom, the event stream, Spark orbs, the lake
       atom.rotation.set(0.3, t * 1.4, 0);
-      const bdOn = prog(t, 46, 46.6), fast = 1 + 3 * smooth(prog(t, 48.4, 49.2)) * (1 - prog(t, 52, 53));
+      const bdOn = prog(t, 46, 46.6), fast = 1 + 3 * smooth(prog(t, 49.8, 50.4)) * (1 - prog(t, 52, 53));
       const m4s = new THREE.Matrix4();
       for (let i = 0; i < STREAM_N; i++) {
         const u = ((t * 0.18 * (1 + 0.4 * bdOn) + i / STREAM_N) % 1), p = R_KAFKA(u), sc = bdOn * (0.6 + 0.4 * Math.sin(i * 7.3)) + 0.25;
@@ -792,9 +807,8 @@
       }
       stream.instanceMatrix.needsUpdate = true;
       sparkOrbs.forEach((o, i) => { const a = t * 1.2 * fast + (i / sparkOrbs.length) * Math.PI * 2, r = 0.9 + 0.15 * Math.sin(t * 2 + i); o.position.set(Math.cos(a) * r, Math.sin(a * 2 + i) * 0.2, Math.sin(a) * r); });
-      sparkGlow.material.opacity = 0.4 + 0.6 * smooth(prog(t, 48.2, 48.8)) * (1 - prog(t, 52, 53));
-      lakeTop.material.color.copy(hdr("#7fb4ff", 0.5 + 1.5 * prog(t, 48.4, 48.8) * (1 - prog(t, 50, 51))));
-      bdp.ring.material.color.copy(hdr("#c49bff", 2 + 3 * bdOn * (1 - prog(t, 52, 53))));
+      sparkGlow.material.opacity = 0.4 + 0.6 * smooth(prog(t, 49.8, 50.4)) * (1 - prog(t, 52, 53));
+      bdp.ring.material.color.copy(hdr(BIG, 2 + 3 * bdOn * (1 - prog(t, 52, 53))));
       dbp.ring.material.color.copy(hdr(GOLD, 2 + dbOn * 3));
       room.ring.material.color.copy(hdr(SKY, 2 + 3 * prog(t, 44.2, 44.6) * (1 - prog(t, 45.4, 46.4))));
       scrGlow.material.opacity = 0.6 + 0.4 * prog(t, 19.4, 20.4);
@@ -843,7 +857,7 @@
     window.ready = (async () => {
       try {
         await Promise.race([
-          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 60px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘"), document.fonts.load(`700 30px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘"), document.fonts.load(`500 30px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘")]),
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 60px "Noto Sans KR"`, "가간감개거건검게격계고골공구그금기길김꿉나내넌넷누뉴는늘니다답대더데도되됨드들딩따라람량러려력로록론료르를름리릭매메면문바반받발백버번벤보복본부분브블빅빠사산샤서석성세소수스시실쌓쓰앱억언에엔열영오완요우운원웹유으을음응이인일입잇자장저적전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터테튀트포퓨프필하한합해호화확흐흘"), document.fonts.load(`700 30px "Noto Sans KR"`, "가간감개거건검게격계고골공구그금기길김꿉나내넌넷누뉴는늘니다답대더데도되됨드들딩따라람량러려력로록론료르를름리릭매메면문바반받발백버번벤보복본부분브블빅빠사산샤서석성세소수스시실쌓쓰앱억언에엔열영오완요우운원웹유으을음응이인일입잇자장저적전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터테튀트포퓨프필하한합해호화확흐흘"), document.fonts.load(`500 30px "Noto Sans KR"`, "가간감개거건검게격계고골공구그금기길김꿉나내넌넷누뉴는늘니다답대더데도되됨드들딩따라람량러려력로록론료르를름리릭매메면문바반받발백버번벤보복본부분브블빅빠사산샤서석성세소수스시실쌓쓰앱억언에엔열영오완요우운원웹유으을음응이인일입잇자장저적전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터테튀트포퓨프필하한합해호화확흐흘")]),
           new Promise((r) => setTimeout(r, 3000)),
         ]);
       } catch (e) { /* system fonts are fine */ }
