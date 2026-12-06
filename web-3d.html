@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>웹 구조 3D</title>
+  <title>웹 구조 3D · React · FastAPI · 빅데이터</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
@@ -71,11 +71,11 @@
       <button id="playBtn" type="button" aria-label="Pause">
         <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
       </button>
-      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="54" tabindex="0">
+      <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" aria-valuemax="61" tabindex="0">
         <div class="segs" id="segs"></div>
         <div class="knob" id="knob"></div>
       </div>
-      <div class="time" id="time">00.00 / 54.00</div>
+      <div class="time" id="time">00.00 / 61.00</div>
     </div>
   </div>
 
@@ -87,13 +87,13 @@
     import * as THREE from "three";
 
     /*
-      웹 구조 3D — a person at a computer orders a burger and we follow the data in 3D:
+      웹 구조 3D (React · FastAPI · 빅데이터 DB) — a person at a computer orders a burger and we follow the data in 3D:
         room (클라이언트) → router → 인터넷 → 프론트엔드 웹 서버 (HTML · CSS · JS come back) → the page is built, 주문하기 →
-        API request → 백엔드 (login, stock, price) → SQL → 데이터베이스 (a new row) → JSON response → 주문 완료!
+        React app → POST /api/orders → FastAPI → sharded big-data cluster (+2 replicas) → JSON → 주문 완료! → Kafka → data lake → Spark → dashboard
       Every frame is a pure function of t: window.renderAt(t) · window.ready · ?t=20 hold · ?q=0.5 · ?ui=0 · ?stops=0
     */
 
-    const DURATION = 54, FPS = 60, W = 1920, H = 1080;
+    const DURATION = 61, FPS = 60, W = 1920, H = 1080;
     const ACCENT = "#ff8a4c";
     const SANS = '"Noto Sans KR", Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif';
     const MONO = '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace';
@@ -315,6 +315,14 @@
     const feTower = new THREE.Group(); feTower.position.set(ST.fe.x, 0.16, ST.fe.z); scene.add(feTower);
     box(1.5, 2.4, 1.1, frosted({ roughness: 0.25, attenuationColor: new THREE.Color(0xd8fff0) }), 0, 1.2, 0, feTower);
     const feStripes = [0, 1, 2, 3].map((i) => box(1.2, 0.05, 0.02, new THREE.MeshBasicMaterial({ color: hdr(MINT, 1.6) }), 0, 0.5 + i * 0.5, 0.57, feTower));
+    // a spinning atom: the React app the tower serves
+    const atom = new THREE.Group(); atom.position.set(ST.fe.x, 3.15, ST.fe.z); scene.add(atom);
+    {
+      const am = new THREE.MeshBasicMaterial({ color: hdr("#7fdcff", 1.8) });
+      atom.add(new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), am));
+      [0, 1, 2].forEach((i) => { const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.022, 8, 96), am); ring.scale.set(1, 0.36, 1); const holder = new THREE.Group(); holder.rotation.z = (i * Math.PI) / 3; holder.add(ring); atom.add(holder); });
+      atom.add(glowSprite(hdr("#7fdcff", 0.7), 1.8));
+    }
     // backend API server: racks and a turning gear
     const be = platform(ST.be.x, ST.be.z, 2.4, ACCENT);
     const beG = new THREE.Group(); beG.position.set(ST.be.x, 0.16, ST.be.z); scene.add(beG);
@@ -330,24 +338,40 @@
       for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, tooth = box(0.14, 0.18, 0.14, gm, Math.cos(a) * 0.5, Math.sin(a) * 0.5, 0, gear); tooth.rotation.z = a; }
       const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 20), darkMat); hole.rotation.x = Math.PI / 2; gear.add(hole);
     }
-    // database: three stacked disks
-    const dbp = platform(ST.db.x, ST.db.z, 2.0, GOLD);
-    const dbG = new THREE.Group(); dbG.position.set(ST.db.x, 0.16, ST.db.z); scene.add(dbG);
+    // big-data database: a cluster of six nodes; each order lives on one shard and is copied to two more
+    const dbp = platform(ST.db.x, ST.db.z, 2.9, GOLD);
+    const NODES = [];
+    [-0.75, 0.75].forEach((dz) => [-1.35, 0, 1.35].forEach((dx) => NODES.push(V(ST.db.x + dx, 0, ST.db.z + dz))));
     const dbRings = [];
-    for (let i = 0; i < 3; i++) {
-      const y = 0.32 + i * 0.62;
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.5, 48), frosted({ roughness: 0.3, attenuationColor: new THREE.Color(0xfff0c8), attenuationDistance: 1.2 }));
-      cyl.position.y = y; dbG.add(cyl);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.97, 0.025, 8, 80), new THREE.MeshBasicMaterial({ color: hdr(GOLD, 1.2) }));
-      ring.rotation.x = Math.PI / 2; ring.position.y = y + 0.25; dbG.add(ring); dbRings.push(ring);
-    }
+    NODES.forEach((p, n) => {
+      for (let i = 0; i < 3; i++) {
+        const y = 0.36 + i * 0.42;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 40), frosted({ roughness: 0.3, attenuationColor: new THREE.Color(0xfff0c8), attenuationDistance: 1.0 }));
+        cyl.position.set(p.x, y, p.z); scene.add(cyl);
+      }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.47, 0.02, 8, 64), new THREE.MeshBasicMaterial({ color: hdr(GOLD, 1.2) }));
+      ring.rotation.x = Math.PI / 2; ring.position.set(p.x, 1.4, p.z); scene.add(ring); dbRings.push(ring);
+    });
+    const WRITE = 4, REPL = [0, 2]; // node 4 (front middle) takes the write, nodes 0 and 2 keep copies
+    // big-data analytics: an event stream (Kafka) into a data lake, crunched by Spark, shown on a dashboard
+    const BD = V(33.5, 0, -12.5);
+    const bdp = platform(BD.x, BD.z, 2.4, "#c49bff");
+    const lake = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.6, 0.55, 64), frosted({ roughness: 0.2, attenuationColor: new THREE.Color(0xb8d8ff), attenuationDistance: 0.8 }));
+    lake.position.set(BD.x, 0.45, BD.z); scene.add(lake);
+    const lakeTop = new THREE.Mesh(new THREE.CircleGeometry(1.45, 64), new THREE.MeshBasicMaterial({ color: hdr("#7fb4ff", 0.6), transparent: true, opacity: 0.8 }));
+    lakeTop.rotation.x = -Math.PI / 2; lakeTop.position.set(BD.x, 0.74, BD.z); scene.add(lakeTop);
+    const spark = new THREE.Group(); spark.position.set(BD.x, 2.0, BD.z); scene.add(spark);
+    const sparkOrbs = [];
+    for (let i = 0; i < 8; i++) { const o = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshBasicMaterial({ color: hdr(i % 2 ? "#ff9a5c" : "#ffd27a", 2.2) })); spark.add(o); sparkOrbs.push(o); }
+    const sparkGlow = glowSprite(hdr("#ff9a5c", 0.8), 2.4); spark.add(sparkGlow);
 
     // station names, floating above each part
     stationLabel("클라이언트", "사람 · 내 컴퓨터 · 브라우저", SKY, V(-3.1, 1.75, -1.1));
     stationLabel("인터넷", "전 세계 컴퓨터를 잇는 길", SKY, V(ST.net.x, ST.net.y + 3.2, ST.net.z));
-    stationLabel("프론트엔드", "화면 파일을 보내는 웹 서버", MINT, V(ST.fe.x - 2.6, 1.5, ST.fe.z + 0.3));
-    stationLabel("백엔드", "주문을 처리하는 API 서버", ACCENT, V(ST.be.x, 4.05, ST.be.z));
-    stationLabel("데이터베이스", "데이터를 보관하는 창고", GOLD, V(ST.db.x, 3.2, ST.db.z));
+    stationLabel("React", "프론트엔드 · 컴포넌트 화면", MINT, V(ST.fe.x - 2.6, 1.5, ST.fe.z + 0.3));
+    stationLabel("FastAPI", "백엔드 · Python API 서버", ACCENT, V(ST.be.x, 4.05, ST.be.z));
+    stationLabel("빅데이터 DB", "분산 클러스터 · 샤딩 + 복제", GOLD, V(ST.db.x - 2.9, 1.1, ST.db.z + 1.5));
+    stationLabel("빅데이터 분석", "Kafka → 데이터 레이크 → Spark", "#c49bff", V(BD.x - 3.0, 1.4, BD.z + 0.6));
 
     // ---------- the roads: cables and links between the stations ----------
     const curveOf = (pts) => new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.4);
@@ -355,9 +379,14 @@
       pcNet: curveOf([V(0, 1.86, -0.46), V(0.7, 1.4, -0.6), V(1.0, 1.12, -0.6), V(1.6, 0.25, -0.8), V(3.4, 0.25, -1.4), V(6.5, 1.8, -2.4), V(9.6, 3.4, -3)]),
       netFe: curveOf([V(14.4, 3.6, -2.6), V(17.5, 3.4, 0.5), V(20.4, 2.6, 3.2), V(21.3, 2.0, 3.8)]),
       netBe: curveOf([V(14.4, 3.4, -3.4), V(18.5, 3.2, -4.6), V(22.2, 2.2, -4.5), V(23.1, 1.6, -4.4)]),
-      beDb: curveOf([V(25.3, 1.4, -4.4), V(28, 1.9, -4.2), V(31.5, 1.6, -4.4), V(33.1, 1.2, -4.4)]),
+      beDb: curveOf([V(25.3, 1.4, -4.4), V(28, 1.9, -4.0), V(31.5, 1.9, -3.8), V(33.6, 1.6, -3.75)]),
+      rep0: curveOf([V(ST.db.x, 1.6, ST.db.z + 0.75), V(ST.db.x - 0.7, 2.4, ST.db.z), V(ST.db.x - 1.35, 1.6, ST.db.z - 0.75)]),
+      rep2: curveOf([V(ST.db.x, 1.6, ST.db.z + 0.75), V(ST.db.x + 0.7, 2.4, ST.db.z), V(ST.db.x + 1.35, 1.6, ST.db.z - 0.75)]),
+      kafka: curveOf([V(24.6, 0.9, -5.2), V(26.8, 1.3, -8.2), V(29.8, 1.4, -11.0), V(32.0, 1.1, -12.3), V(BD.x, 1.0, BD.z)]),
     };
-    Object.values(PATH).forEach((c) => {
+    Object.entries(PATH).forEach(([name, c]) => {
+      if (name === "kafka") { scene.add(new THREE.Mesh(new THREE.TubeGeometry(c, 160, 0.13, 16, false), frosted({ roughness: 0.15, thickness: 0.2, attenuationColor: new THREE.Color(0xe6d6ff) }))); return; }
+      if (name.startsWith("rep")) return;
       scene.add(new THREE.Mesh(new THREE.TubeGeometry(c, 160, 0.03, 8, false), new THREE.MeshBasicMaterial({ color: hdr("#8f7cff", 0.9) })));
     });
     // a route = several path pieces joined, travelled by u ∈ [0, 1]; the internet core is crossed in a straight line
@@ -374,6 +403,7 @@
     }
     const R_REQ = route(["pcNet", "netFe"]), R_FILES = route(["pcNet", "netFe"], true);
     const R_API = route(["pcNet", "netBe"]), R_SQL = route(["beDb"]), R_SQLBACK = route(["beDb"], true), R_RES = route(["pcNet", "netBe"], true);
+    const R_REP0 = route(["rep0"]), R_REP2 = route(["rep2"]), R_KAFKA = route(["kafka"]);
 
     // ---------- packets: a glowing envelope with a label ----------
     const packets = [];
@@ -393,16 +423,19 @@
     // [route, start, end, label, colour, scale]
     makePacket("GET burger.shop", SKY, [R_REQ, 6.3, 11.2]);
     makePacket("POST /api/orders", SKY, [R_API, 25.3, 29.2]);
-    makePacket("SQL INSERT", GOLD, [R_SQL, 32.4, 34.4]);
+    makePacket("INSERT → 샤드 5", GOLD, [R_SQL, 32.4, 34.4]);
+    makePacket("복제 1", GOLD, [R_REP0, 34.8, 35.8]);
+    makePacket("복제 2", GOLD, [R_REP2, 34.8, 35.8]);
+    makePacket("event: order#1024", "#c49bff", [R_KAFKA, 46.4, 48.6]);
     makePacket("저장 완료 #1024", GOLD, [R_SQLBACK, 36.6, 38.4]);
     makePacket("200 OK · #1024", MINT, [R_RES, 39.3, 44.0]);
     // the page files that the frontend server sends back: three glass panes
-    const FILES = [["HTML", "뼈대", ROSE], ["CSS", "디자인", SKY], ["JS", "동작", GOLD]];
+    const FILES = [["index.html", "진입점", ROSE], ["React", "컴포넌트 번들", SKY], ["CSS", "스타일", GOLD]];
     const panes = FILES.map(([a, b, col], i) => {
       const g = new THREE.Group(); scene.add(g);
       const L = uiLayer(0.95, 0.68, 260, (cg, w, h) => {
         glassFace(cg, 3, 3, w - 6, h - 6, 30, { rim: col, lw: 5, fill: "rgba(20,12,48,0.6)" });
-        text(cg, a, w / 2, 92, { size: 64, weight: 900, color: col, align: "center", font: 'Inter, sans-serif' });
+        text(cg, a, w / 2, 92, { size: a.length > 6 ? 40 : 60, weight: 900, color: col, align: "center", font: 'Inter, sans-serif' });
         text(cg, b, w / 2, 148, { size: 36, weight: 700, align: "center" });
       }, { live: false });
       g.add(L.mesh); billboards.push(L.mesh);
@@ -412,28 +445,65 @@
     const PANE_GO = 14.6, PANE_END = 18.8;
 
     // ---------- floating panels at the backend and the database ----------
-    const CHECKS = [["① 로그인 확인", "민지 님 ✓", 29.6], ["② 재고 확인", "치즈버거 12개 ✓", 30.4], ["③ 가격 계산", "6,500 + 2,000 = 8,500원", 31.2]];
-    label3d(3.4, 1.55, (g, w, h, s) => {
-      const k = appear(s, 29.2, 0.5); if (k <= 0) return;
+    const CODE = [
+      ['@app.post("/api/orders")', "", 29.4],
+      ["async def create_order(o: Order):", "Pydantic 검증 ✓", 29.9],
+      ["    user = verify(token)", "로그인 확인 ✓", 30.4],
+      ["    total = 6500 + 2000", "8,500원", 30.9],
+      ["    await cluster.insert(o)", "빅데이터 DB 저장", 32.2],
+      ['    await kafka.send("orders", o)', "분석용 이벤트", 46.2],
+      ['    return {"orderId": 1024}', "JSON 응답", 39.0],
+    ];
+    label3d(4.4, 2.2, (g, w, h, s) => {
+      const k = appear(s, 29.0, 0.5); if (k <= 0) return;
       g.globalAlpha = k;
-      glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: ACCENT, lw: 4, fill: "rgba(20,12,48,0.6)" });
-      text(g, "주문 처리 중", 40, 70, { size: 46, weight: 900, color: ACCENT });
-      CHECKS.forEach(([a, b, at], i) => { const kk = appear(s, at, 0.4); if (kk <= 0) return; const y = 140 + i * 66; text(g, a, 40, y, { size: 38, weight: 700, alpha: kk }); text(g, b, w - 40, y, { size: 36, weight: 700, color: GOLD, align: "right", alpha: kk }); });
-    }, V(ST.be.x + 2.9, 2.6, ST.be.z + 0.6), { live: true });
-    const ORDERS = [[1022, "콜라", 2, "4,000"], [1023, "감자튀김", 1, "2,500"], [1024, "치즈버거+콜라", 1, "8,500"]];
+      glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: ACCENT, lw: 4, fill: "rgba(14,8,34,0.78)" });
+      text(g, "main.py · FastAPI", 40, 62, { size: 38, weight: 800, color: ACCENT, font: MONO });
+      let cur = -1; CODE.forEach(([, , at], i) => { if (s >= at) cur = i; });
+      CODE.forEach(([code, note, at], i) => {
+        const y = 128 + i * 52, on = s >= at;
+        if (i === cur) { rr(g, 24, y - 38, w - 48, 50, 12); g.fillStyle = "rgba(255,138,76,0.22)"; g.fill(); }
+        text(g, code, 40, y, { size: 30, weight: 600, font: MONO, color: on ? (i === 0 ? GOLD : "#fff") : "rgba(255,255,255,0.35)" });
+        if (note && on) text(g, note, w - 36, y, { size: 28, weight: 700, color: MINT, align: "right", alpha: appear(s, at, 0.4) });
+      });
+    }, V(ST.be.x + 3.4, 2.7, ST.be.z + 0.8), { live: true });
+    const ORDERS = [["…", "…", "…", "…"], [1023, "감자튀김", "샤드 2", "2,500"], [1024, "치즈버거+콜라", "샤드 5", "8,500"]];
     label3d(3.6, 1.6, (g, w, h, s) => {
-      const k = appear(s, 33.6, 0.5); if (k <= 0) return;
+      const k = appear(s, 33.6, 0.5) * (1 - prog(s, 45.4, 46.0)); if (k <= 0) return;
       g.globalAlpha = k;
       glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: GOLD, lw: 4, fill: "rgba(20,12,48,0.6)" });
-      text(g, "orders 테이블", 40, 66, { size: 42, weight: 900, color: GOLD });
-      ["id", "메뉴", "수량", "합계"].forEach((c, j) => text(g, c, [40, 190, 520, 640][j], 116, { size: 30, weight: 700, color: "rgba(255,255,255,0.6)" }));
+      text(g, "orders · 분산 저장", 40, 66, { size: 42, weight: 900, color: GOLD });
+      text(g, s > 35.8 ? "복제본 3개 ✓" : "", w - 40, 66, { size: 32, weight: 800, color: MINT, align: "right" });
+      ["id", "메뉴", "위치", "합계"].forEach((c, j) => text(g, c, [40, 170, 470, 620][j], 116, { size: 30, weight: 700, color: "rgba(255,255,255,0.6)" }));
       ORDERS.forEach((r, i) => {
         const a = i === 2 ? appear(s, 35.3, 0.5) : 1; if (a <= 0) return;
         const y = 168 + i * 56;
         if (i === 2) { rr(g, 26, y - 40, w - 52, 54, 14); g.fillStyle = `rgba(125,240,192,${0.28 * a})`; g.fill(); }
-        r.forEach((v, j) => text(g, String(v), [40, 190, 520, 640][j], y, { size: 32, weight: 700, font: j === 1 ? SANS : MONO, alpha: a }));
+        r.forEach((v, j) => text(g, String(v), [40, 170, 470, 620][j], y, { size: 32, weight: 700, font: j === 1 ? SANS : MONO, alpha: a }));
       });
-    }, V(ST.db.x + 2.9, 2.5, ST.db.z + 0.7), { live: true });
+    }, V(ST.db.x + 3.6, 2.6, ST.db.z + 0.4), { live: true });
+    // the live dashboard fed by Spark
+    label3d(3.6, 2.1, (g, w, h, s) => {
+      const k = appear(s, 47.6, 0.6); if (k <= 0) return;
+      g.globalAlpha = k;
+      glassFace(g, 3, 3, w - 6, h - 6, 40, { rim: "#c49bff", lw: 4, fill: "rgba(14,8,34,0.75)" });
+      text(g, "실시간 매출 대시보드", 40, 64, { size: 40, weight: 900, color: "#d8c0ff" });
+      const n = Math.round(12479 + smooth(prog(s, 48.6, 49.4)) + Math.max(0, s - 49.4) * 37);
+      text(g, "오늘 주문", 40, 128, { size: 30, weight: 600, color: "rgba(255,255,255,0.7)" });
+      text(g, `${n.toLocaleString("ko-KR")}건`, w - 40, 134, { size: 50, weight: 900, color: "#fff", align: "right", font: MONO });
+      const bars = [["치즈버거", 0.92, ACCENT], ["콜라", 0.74, SKY], ["감자튀김", 0.58, GOLD]];
+      bars.forEach(([nm, v, c], i) => {
+        const y = 190 + i * 70, bw = (w - 260) * v * easeOutExpo(prog(s, 48.0 + i * 0.25, 49.2 + i * 0.25));
+        text(g, nm, 40, y + 34, { size: 30, weight: 700 });
+        rr(g, 200, y + 6, Math.max(8, bw), 40, 12); g.fillStyle = c; g.fill();
+      });
+      text(g, "#1024 반영됨 · Spark 집계", w - 40, h - 26, { size: 26, weight: 700, color: MINT, align: "right", alpha: appear(s, 49.4, 0.4) });
+    }, V(BD.x + 3.0, 2.9, BD.z + 3.2), { live: true });
+    // the event stream: many orders (not just ours) flowing through Kafka into the lake
+    const STREAM_N = 70;
+    const stream = new THREE.InstancedMesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial(), STREAM_N);
+    for (let i = 0; i < STREAM_N; i++) stream.setColorAt(i, hdr(i % 3 ? "#c49bff" : "#7fdcff", 2.4));
+    stream.frustumCulled = false; scene.add(stream);
 
     // ---------- the monitor: what the person sees, a pure function of t ----------
     const MENU = [["치즈버거", "6,500원"], ["감자튀김", "2,500원"], ["콜라", "2,000원"]];
@@ -449,26 +519,26 @@
       g.save(); rr(g, bx, by, bw, bh, 18); g.clip(); g.fillStyle = "#dcd8ee"; g.fillRect(bx, by, bw, 64); g.restore();
       [ROSE, GOLD, MINT].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(bx + 30 + i * 26, by + 32, 8, 0, Math.PI * 2); g.fill(); });
       rr(g, bx + 120, by + 14, bw - 150, 38, 19); g.fillStyle = "#fff"; g.fill();
-      const url = "burger.shop", typed = url.slice(0, Math.round(url.length * prog(t, 2.4, 4.4)));
+      const url = "burger.shop  (React App)", typed = url.slice(0, Math.round(url.length * prog(t, 2.4, 4.4)));
       text(g, typed + (t > 2.2 && t < 4.9 && blink(t) ? "|" : ""), bx + 142, by + 42, { size: 26, weight: 600, font: MONO, color: "#2a2050" });
       const cx = bx + 24, cy = by + 84, cw = bw - 48, ch = bh - 104;
       if (t >= 4.9 && t < 19.4) { // waiting for the page files
         const a = t * 5;
         g.lineWidth = 8; g.strokeStyle = "#7a6ad8"; g.beginPath(); g.arc(w / 2, cy + ch / 2 - 20, 34, a, a + 4.2); g.stroke();
-        text(g, t < 12 ? "서버에 요청 보내는 중…" : "화면 파일 받는 중…", w / 2, cy + ch / 2 + 60, { size: 30, weight: 700, color: "#4a3fa0", align: "center" });
+        text(g, t < 12 ? "서버에 요청 보내는 중…" : "React 앱 내려받는 중…", w / 2, cy + ch / 2 + 60, { size: 30, weight: 700, color: "#4a3fa0", align: "center" });
       }
       if (t >= 19.4) {
         const css = smooth(prog(t, 20.2, 21.0)), js = t >= 21.4;
         const blk = (x, y, bw2, bh2, fill, lab) => { rr(g, x, y, bw2, bh2, lerp(2, 14, css)); g.fillStyle = css > 0 ? fill : "#ffffff"; g.globalAlpha = k * (css > 0 ? 0.25 + 0.75 * css : 1); g.fill(); g.globalAlpha = k; if (css < 1) { g.setLineDash([8, 6]); g.lineWidth = 2; g.strokeStyle = "#8a80c0"; g.stroke(); g.setLineDash([]); } if (css < 0.5) text(g, lab, x + 12, y + 28, { size: 20, weight: 700, font: MONO, color: "#8a80c0" }); };
-        blk(cx, cy, cw, 66, ACCENT, "<header>");
+        blk(cx, cy, cw, 66, ACCENT, "<Header />");
         if (css > 0.5) text(g, "BURGER SHOP", cx + 22, cy + 45, { size: 32, weight: 900, color: "#2a1420" });
         MENU.forEach(([n, p], i) => {
           const y = cy + 84 + i * 76, sel = (i === 0 || i === 2) && t > 22.4;
-          blk(cx, y, cw * 0.62, 62, sel ? "#c8f5e2" : "#ffffff", "<li>");
+          blk(cx, y, cw * 0.62, 62, sel ? "#c8f5e2" : "#ffffff", "<MenuItem />");
           if (css > 0.5) { text(g, n, cx + 24, y + 41, { size: 30, weight: 800, color: "#2a2050" }); text(g, p, cx + cw * 0.62 - 24, y + 41, { size: 28, weight: 700, color: "#a0602a", align: "right", font: MONO }); }
         });
         const press = t > 23.4 && t < 23.6 ? 4 : 0, bxp = cx + cw * 0.67, byp = cy + 240 + press;
-        blk(bxp, byp, cw * 0.33, 70, MINT, "<button>");
+        blk(bxp, byp, cw * 0.33, 70, MINT, "<OrderButton />");
         if (css > 0.5) text(g, "주문하기", bxp + cw * 0.165, byp + 46, { size: 32, weight: 900, color: "#14302a", align: "center" });
         if (css > 0.5) text(g, t > 22.4 ? "치즈버거 + 콜라 = 8,500원" : "메뉴를 골라 주세요", bxp, cy + 140, { size: 24, weight: 700, color: "#4a3fa0" });
         if (js && t < 24.6) { // the cursor walks to the button and clicks
@@ -480,6 +550,7 @@
           g.fillStyle = "rgba(40,30,90,0.55)"; g.fillRect(cx, cy, cw, ch);
           const a = t * 5; g.lineWidth = 8; g.strokeStyle = "#fff"; g.beginPath(); g.arc(w / 2, cy + ch / 2 - 24, 34, a, a + 4.2); g.stroke();
           text(g, "주문 처리 중…", w / 2, cy + ch / 2 + 56, { size: 34, weight: 800, color: "#fff", align: "center" });
+          text(g, "fetch(\"/api/orders\", { method: \"POST\" })", w / 2, cy + ch / 2 + 100, { size: 22, weight: 600, font: MONO, color: "rgba(255,255,255,0.8)", align: "center" });
         }
         if (t >= 44.2) {
           const kk = easeOutBack(prog(t, 44.2, 44.7));
@@ -499,14 +570,15 @@
     const STEPS = [
       [0, 6, "01", "클라이언트", "사람이 컴퓨터를 켜고, 브라우저에 주소를 입력합니다", [0]],
       [6, 12, "02", "인터넷", "요청이 공유기를 지나 인터넷을 타고 서버로 출발합니다", [0, 1]],
-      [12, 19, "03", "프론트엔드", "웹 서버가 화면 파일(HTML · CSS · JS)을 돌려보냅니다", [2]],
-      [19, 25, "04", "화면 완성", "브라우저가 파일을 조립해 화면을 그리고, ‘주문하기’를 누릅니다", [0]],
-      [25, 32, "05", "백엔드", "주문 요청(API)이 백엔드에 도착 — 로그인 · 재고 · 가격을 확인해요", [1, 3]],
-      [32, 39, "06", "데이터베이스", "백엔드가 SQL로 주문을 DB에 저장하고, 결과를 돌려받습니다", [3, 4]],
-      [39, 46, "07", "응답", "결과(JSON)가 인터넷을 거쳐 돌아와 화면에 ‘주문 완료!’", [1, 0]],
-      [46, 54, "08", "전체 흐름", "클라이언트 → 인터넷 → 프론트엔드 · 백엔드 → 데이터베이스", [0, 1, 2, 3, 4]],
+      [12, 19, "03", "프론트엔드 · React", "웹 서버가 React 앱(index.html · JS 번들 · CSS)을 보내 줍니다", [2]],
+      [19, 25, "04", "React가 화면 그리기", "컴포넌트(<Header/> · <MenuItem/> · <OrderButton/>)로 화면 완성, ‘주문하기’ 클릭", [0, 2]],
+      [25, 32, "05", "백엔드 · FastAPI", "POST /api/orders 도착 — Pydantic 검증 · 로그인 · 가격 계산 (Python)", [1, 3]],
+      [32, 39, "06", "빅데이터 DB", "주문을 한 샤드에 저장하고, 다른 노드 2곳에 복제해 잃어버리지 않게", [3, 4]],
+      [39, 46, "07", "응답", "FastAPI가 JSON으로 답하고, React가 화면을 ‘주문 완료!’로 바꿉니다", [1, 0]],
+      [46, 53, "08", "빅데이터 분석", "주문 이벤트가 Kafka로 흘러 데이터 레이크에 쌓이고, Spark가 집계해 대시보드로", [3, 5]],
+      [53, 61, "09", "전체 흐름", "React → FastAPI → 빅데이터 DB, 그리고 분석까지", [0, 1, 2, 3, 4, 5]],
     ];
-    const MAP = [["클라이언트", SKY], ["인터넷", SKY], ["프론트엔드", MINT], ["백엔드", ACCENT], ["DB", GOLD]];
+    const MAP = [["클라이언트", SKY], ["인터넷", SKY], ["React", MINT], ["FastAPI", ACCENT], ["빅데이터 DB", GOLD], ["분석", "#c49bff"]];
 
     // ---------- camera: one shot per beat, packets followed in flight, soft blends between shots ----------
     const ease = (t, a, b) => smooth(clamp((t - a) / (b - a)));
@@ -524,7 +596,8 @@
       [32, 39, (t) => ({ pos: lerpV(V(29.6, 4.4, 7.6), V(32.2, 4.1, 7.2), prog(t, 32, 39)), look: V(31.9, 2.5, -4.4) })],
       [39, 44.2, follow(R_RES, 39.3, 44.0, (t) => lerpV(V(1.6, 3.0, 9.0), V(1.0, 1.0, 2.6), smooth(prog(t, 41.8, 44.2))))],
       [44.2, 46, fixedShot(V(2.0, 2.45, 3.1), V(0, 1.55, -0.1))],
-      [46, 54, (t) => { const k = prog(t, 46, 54); return { pos: lerpV(V(11, 12.5, 25), V(19, 14.5, 28), k), look: V(17, 1.0, -1.2) }; }],
+      [46, 53, (t) => { const k = prog(t, 46, 53); return { pos: lerpV(V(28.4, 6.2, -0.2), V(30.4, 5.7, -1.0), k), look: V(34.4, 1.3, -11.6) }; }],
+      [53, 61, (t) => { const k = prog(t, 53, 61); return { pos: lerpV(V(12, 13.5, 28), V(20, 15.5, 31), k), look: V(18, 0.6, -2.4) }; }],
     ];
     function camAt(t) {
       let i = 0; while (i < SHOTS.length - 1 && t >= SHOTS[i][1]) i++;
@@ -620,7 +693,7 @@
     function drawHud(t) {
       hg.clearRect(0, 0, W, H);
       let i = 0; while (i < STEPS.length - 1 && t >= STEPS[i][1]) i++;
-      const [a, , num, title, line, act] = STEPS[i], k = easeOutExpo(prog(t, a + 0.1, a + 0.8)), sum = prog(t, 47, 48.2);
+      const [a, , num, title, line, act] = STEPS[i], k = easeOutExpo(prog(t, a + 0.1, a + 0.8)), sum = prog(t, 54, 55.2);
       // caption, top left
       const cw = 1020, ca = k * (1 - sum);
       if (ca > 0) {
@@ -630,33 +703,33 @@
         g2wrap(line, 100 - (1 - k) * 30, 208, ca);
       }
       // station map, top right
-      const mx = W - 60 - 5 * 128 - 4 * 14, my = 64;
+      const mx = W - 60 - 6 * 128 - 5 * 14, my = 64;
       MAP.forEach(([n, c], j) => {
         const on = act.includes(j), x = mx + j * 142;
         hg.save(); hg.globalAlpha = on ? 1 : 0.5; rr(hg, x, my, 128, 56, 28); hg.fillStyle = on ? c + "44" : "rgba(18,12,44,0.5)"; hg.fill(); hg.lineWidth = on ? 3 : 1.5; hg.strokeStyle = on ? c : "rgba(255,255,255,0.4)"; hg.stroke(); hg.restore();
-        text(hg, n, x + 64, my + 37, { size: 22, weight: 800, align: "center", color: on ? "#fff" : "rgba(255,255,255,0.7)" });
-        if (j < 4) text(hg, "›", x + 135, my + 38, { size: 26, weight: 700, color: "rgba(255,255,255,0.5)", align: "center" });
+        text(hg, n, x + 64, my + 37, { size: n.length > 5 ? 19 : 22, weight: 800, align: "center", color: on ? "#fff" : "rgba(255,255,255,0.7)" });
+        if (j < 5) text(hg, "›", x + 135, my + 38, { size: 26, weight: 700, color: "rgba(255,255,255,0.5)", align: "center" });
       });
       // summary over the overview shot
       if (sum > 0) {
-        const r = t - 47;
+        const r = t - 54;
         hg.fillStyle = `rgba(6,5,14,${0.5 * smooth(sum)})`; hg.fillRect(0, 0, W, H);
         const k1 = easeOutExpo(prog(r, 0.2, 0.9)), k2 = easeOutExpo(prog(r, 0.5, 1.3));
         text(hg, "SUMMARY · 정리", W / 2, 250 - (1 - k1) * 24, { size: 40, weight: 700, color: ACCENT, align: "center", spacing: 12, alpha: k1 });
         hg.save(); hg.globalAlpha = k2; hg.font = `900 84px ${SANS}`; hg.letterSpacing = "-2px"; hg.textBaseline = "alphabetic";
-        const parts = [["클라이언트", SKY], [" → ", ACCENT], ["프론트엔드", MINT], [" → ", ACCENT], ["백엔드", ACCENT], [" → ", ACCENT], ["DB", GOLD]];
+        const parts = [["React", MINT], [" → ", "#fff"], ["FastAPI", ACCENT], [" → ", "#fff"], ["빅데이터 DB", GOLD], [" → ", "#fff"], ["분석", "#c49bff"]];
         let x = W / 2 - parts.reduce((n, [p]) => n + hg.measureText(p).width, 0) / 2;
         parts.forEach(([p, c]) => { hg.fillStyle = c; hg.fillText(p, x, 400 + (1 - k2) * 30); x += hg.measureText(p).width; });
         hg.restore();
-        const caps = [["프론트엔드", "화면을 보여 주는 쪽", MINT], ["백엔드", "요청을 처리하는 쪽", ACCENT], ["데이터베이스", "데이터를 보관하는 쪽", GOLD]];
+        const caps = [["React", "컴포넌트로 화면을 그리는 프론트엔드", MINT], ["FastAPI", "Python으로 요청을 처리하는 백엔드", ACCENT], ["빅데이터 DB", "나눠 저장 · 복제 · 대량 분석", GOLD]];
         caps.forEach(([a2, b2, c], j) => {
           const kk = easeOutExpo(prog(r, 1.1 + j * 0.25, 1.7 + j * 0.25)); if (kk <= 0) return;
           const bw = 500, bx = W / 2 - 790 + j * 540, by = 470 + (1 - kk) * 30;
           glassBox(hg, bx, by, bw, 140, 38, kk);
           hg.save(); hg.globalAlpha = kk; hg.fillStyle = c; hg.beginPath(); hg.arc(bx + 48, by + 54, 11, 0, Math.PI * 2); hg.fill(); hg.restore();
-          text(hg, a2, bx + 78, by + 68, { size: 42, weight: 800, alpha: kk }); text(hg, b2, bx + 78, by + 114, { size: 30, weight: 500, color: "rgba(255,255,255,0.85)", alpha: kk });
+          text(hg, a2, bx + 78, by + 68, { size: 42, weight: 800, alpha: kk }); text(hg, b2, bx + 78, by + 114, { size: 25, weight: 500, color: "rgba(255,255,255,0.85)", alpha: kk });
         });
-        text(hg, "요청은 인터넷을 타고 가고, 결과는 같은 길로 돌아옵니다", W / 2, 690, { size: 34, weight: 600, color: "rgba(255,255,255,0.88)", align: "center", alpha: easeOutExpo(prog(r, 2.0, 2.6)) });
+        text(hg, "화면은 React, 처리는 FastAPI, 저장과 분석은 빅데이터 DB가 맡습니다", W / 2, 690, { size: 34, weight: 600, color: "rgba(255,255,255,0.88)", align: "center", alpha: easeOutExpo(prog(r, 2.0, 2.6)) });
       }
       hudTex.needsUpdate = true;
     }
@@ -679,7 +752,7 @@
         L.tex.needsUpdate = true; L.drawn = true;
       });
       drawScreen(t);
-      fadeNear.forEach((m) => { m.material.opacity = smooth(clamp((m.position.distanceTo(camera.position) - 4.2) / 2.2)); m.visible = m.material.opacity > 0.01; });
+      fadeNear.forEach((m) => { m.material.opacity = smooth(clamp((m.position.distanceTo(camera.position) - 6.0) / 2.4)); m.visible = m.material.opacity > 0.01; });
       billboards.forEach((m) => { m.getWorldPosition(tmpV); m.parent.updateMatrixWorld(); m.quaternion.copy(camera.quaternion); if (m.parent !== scene) { const pq = new THREE.Quaternion(); m.parent.getWorldQuaternion(pq); m.quaternion.premultiply(pq.invert()); } });
 
       // the person: types, reaches for the mouse, clicks, cheers
@@ -703,12 +776,25 @@
       const feOn = prog(t, 11.0, 11.6) * (1 - prog(t, 14.4, 15.2));
       feStripes.forEach((s, i) => s.material.color.copy(hdr(MINT, 1.2 + feOn * (2 + 1.5 * Math.sin(t * 10 - i)))));
       fe.ring.material.color.copy(hdr(MINT, 2 + feOn * 3));
-      const beOn = prog(t, 29.0, 29.4) * (1 - prog(t, 38.4, 39.4));
+      const beOn = Math.max(prog(t, 29.0, 29.4) * (1 - prog(t, 38.4, 39.4)), prog(t, 46.0, 46.3) * (1 - prog(t, 47.2, 47.8)));
       gear.rotation.z = -t * 0.4 - smooth(prog(t, 29.2, 32.2)) * 9 - smooth(prog(t, 36.5, 38.5)) * 4;
       beLeds.forEach((l, i) => l.material.color.copy(hdr(i % 3 ? MINT : ACCENT, beOn && Math.sin(t * 18 + i * 1.3) > 0 ? 2.8 : 0.7)));
       be.ring.material.color.copy(hdr(ACCENT, 2 + beOn * 3));
-      const dbOn = prog(t, 34.2, 34.6) * (1 - prog(t, 36.4, 37.2));
-      dbRings.forEach((r, i) => r.material.color.copy(hdr(GOLD, 1.2 + dbOn * (3 + 2 * Math.sin(t * 12 - i * 1.4)))));
+      const wOn = prog(t, 34.2, 34.5) * (1 - prog(t, 36.6, 37.4)), rOn = prog(t, 35.6, 35.9) * (1 - prog(t, 36.8, 37.6)), dbOn = wOn;
+      dbRings.forEach((r, i) => { const on = i === WRITE ? wOn : REPL.includes(i) ? rOn : 0; r.material.color.copy(hdr(GOLD, 1.0 + on * (3.5 + 1.5 * Math.sin(t * 12)))); });
+      // analytics: React atom, the event stream, Spark orbs, the lake
+      atom.rotation.set(0.3, t * 1.4, 0);
+      const bdOn = prog(t, 46, 46.6), fast = 1 + 3 * smooth(prog(t, 48.4, 49.2)) * (1 - prog(t, 52, 53));
+      const m4s = new THREE.Matrix4();
+      for (let i = 0; i < STREAM_N; i++) {
+        const u = ((t * 0.18 * (1 + 0.4 * bdOn) + i / STREAM_N) % 1), p = R_KAFKA(u), sc = bdOn * (0.6 + 0.4 * Math.sin(i * 7.3)) + 0.25;
+        m4s.compose(p.add(V(Math.sin(i * 3.1) * 0.05, Math.cos(i * 2.3) * 0.05, 0)), new THREE.Quaternion(), V(sc, sc, sc)); stream.setMatrixAt(i, m4s);
+      }
+      stream.instanceMatrix.needsUpdate = true;
+      sparkOrbs.forEach((o, i) => { const a = t * 1.2 * fast + (i / sparkOrbs.length) * Math.PI * 2, r = 0.9 + 0.15 * Math.sin(t * 2 + i); o.position.set(Math.cos(a) * r, Math.sin(a * 2 + i) * 0.2, Math.sin(a) * r); });
+      sparkGlow.material.opacity = 0.4 + 0.6 * smooth(prog(t, 48.2, 48.8)) * (1 - prog(t, 52, 53));
+      lakeTop.material.color.copy(hdr("#7fb4ff", 0.5 + 1.5 * prog(t, 48.4, 48.8) * (1 - prog(t, 50, 51))));
+      bdp.ring.material.color.copy(hdr("#c49bff", 2 + 3 * bdOn * (1 - prog(t, 52, 53))));
       dbp.ring.material.color.copy(hdr(GOLD, 2 + dbOn * 3));
       room.ring.material.color.copy(hdr(SKY, 2 + 3 * prog(t, 44.2, 44.6) * (1 - prog(t, 45.4, 46.4))));
       scrGlow.material.opacity = 0.6 + 0.4 * prog(t, 19.4, 20.4);
@@ -757,13 +843,13 @@
     window.ready = (async () => {
       try {
         await Promise.race([
-          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 60px "Noto Sans KR"`, "가감같개거격결계고골공과관구그기길김나내냅넷누뉴는니님다답대더데도돌동드디라람량려력로론료를름릅리릭립메면문민받발백버번베보부브블뼈사산서성세소수스습아언에엔여열옵와완요우원웹유으은을음응이인일입잇자작장재저전정조주중즈지쪽착창처청체쳐출치컴켜콜클타터테튀트파퓨프하합해호화확흐"), document.fonts.load(`700 30px "Noto Sans KR"`, "가감같개거격결계고골공과관구그기길김나내냅넷누뉴는니님다답대더데도돌동드디라람량려력로론료를름릅리릭립메면문민받발백버번베보부브블뼈사산서성세소수스습아언에엔여열옵와완요우원웹유으은을음응이인일입잇자작장재저전정조주중즈지쪽착창처청체쳐출치컴켜콜클타터테튀트파퓨프하합해호화확흐"), document.fonts.load(`500 30px "Noto Sans KR"`, "가감같개거격결계고골공과관구그기길김나내냅넷누뉴는니님다답대더데도돌동드디라람량려력로론료를름릅리릭립메면문민받발백버번베보부브블뼈사산서성세소수스습아언에엔여열옵와완요우원웹유으은을음응이인일입잇자작장재저전정조주중즈지쪽착창처청체쳐출치컴켜콜클타터테튀트파퓨프하합해호화확흐")]),
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 60px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘"), document.fonts.load(`700 30px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘"), document.fonts.load(`500 30px "Noto Sans KR"`, "가간감개거건검게격계고골곳공과구그기길김까꿉나내넌넷노눠뉴는늘니다답대더데도됨드들딩라람량러레려력로론료른를름리릭맡매메면문바반받발백버번벤보복본부분브블빅사산샤서석성세소스습시실쌓않앱어언에엔열영오완요용우원웹위유으은을음응이인일잃입잇자장저전점정제조주줍중즈증지진집착처청체출치컴켜콜크클타터튀트포퓨프하한합해호화확흐흘")]),
           new Promise((r) => setTimeout(r, 3000)),
         ]);
       } catch (e) { /* system fonts are fine */ }
       READY = true;
       uiLayers.forEach((L) => (L.drawn = false));
-      for (const wt of [3, 9, 16, 22, 28, 35, 42, 50, 0]) renderAt(wt);
+      for (const wt of [3, 9, 16, 22, 28, 35, 42, 49, 57, 0]) renderAt(wt);
       renderAt(0);
     })();
 
@@ -775,7 +861,7 @@
     const bar = document.getElementById("bar"), track = document.getElementById("track"), knob = document.getElementById("knob");
     const timeEl = document.getElementById("time"), playBtn = document.getElementById("playBtn"), playIcon = document.getElementById("playIcon");
     if (params.get("ui") === "0") bar.style.display = "none"; // hidden, but still wired up
-    const SEGMENTS = [["01 클라이언트", 0, 6], ["02 인터넷", 6, 12], ["03 프론트엔드", 12, 19], ["04 화면", 19, 25], ["05 백엔드", 25, 32], ["06 DB", 32, 39], ["07 응답", 39, 46], ["08 전체", 46, 54]];
+    const SEGMENTS = [["01 클라이언트", 0, 6], ["02 인터넷", 6, 12], ["03 React", 12, 19], ["04 화면", 19, 25], ["05 FastAPI", 25, 32], ["06 빅데이터 DB", 32, 39], ["07 응답", 39, 46], ["08 분석", 46, 53], ["09 전체", 53, 61]];
     document.getElementById("segs").innerHTML = SEGMENTS.map(([n, a, b]) => `<div class="seg" style="flex:${b - a}"><i></i><span>${n}</span></div>`).join("");
     const segEls = [...document.querySelectorAll(".seg")];
     function updateBar(t) {
@@ -811,13 +897,13 @@
     playBtn.addEventListener("click", () => { if (!playing && clockT >= DURATION - 0.03) clockT = 0; else if (atStop()) clockT += 0.04; setPlaying(!playing); showHint(); });
     // presenter mode: playback stops when a scene has finished; a click (or Enter / PageDown / →) moves on
     const STOPS_ON = params.get("stops") !== "0";
-    const STOPS = [5.9, 11.9, 18.9, 24.9, 31.9, 38.9, 45.9, DURATION];
+    const STOPS = [5.9, 11.9, 18.9, 24.9, 31.9, 38.9, 45.9, 52.9, DURATION];
     const nextEl = document.getElementById("next"), nextText = document.getElementById("nextText");
     if (params.get("ui") === "0") nextEl.style.display = "none";
     const atStop = () => STOPS_ON && !playing && STOPS.some((s) => Math.abs(clockT - s) < 0.03);
     function showHint() {
       const on = atStop();
-      nextText.textContent = clockT >= DURATION - 0.03 ? "클릭하면 처음부터" : clockT >= 45.8 ? "클릭하면 전체 흐름으로" : "클릭하면 다음 장면으로";
+      nextText.textContent = clockT >= DURATION - 0.03 ? "클릭하면 처음부터" : clockT >= 52.8 ? "클릭하면 전체 흐름으로" : "클릭하면 다음 장면으로";
       nextEl.classList.toggle("show", on);
     }
     function next() {
