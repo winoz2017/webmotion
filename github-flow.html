@@ -13,7 +13,7 @@
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9;
     }
-    #stage { width: 100%; height: 100%; display: block; background: #241446; cursor: pointer; }
+    #stage { width: 100%; height: 100%; display: block; background: #000; cursor: pointer; }
 
     /* time bar: an HTML overlay, never part of the rendered frame */
     .bar {
@@ -151,12 +151,12 @@
         void main(){
           vec3 d = normalize(vD);
           float up = d.y * 0.5 + 0.5;
-          vec3 c = mix(vec3(0.025, 0.05, 0.19), vec3(0.15, 0.055, 0.33), smoothstep(0.25, 0.75, up)); // blue low, violet high
-          c += blob(d, vec3(-0.95, -0.15, -0.35), vec3(0.40, 0.07, 0.05), 3.2);  // warm red-orange, left
-          c += blob(d, vec3( 0.75, -0.45, -0.50), vec3(0.02, 0.12, 0.40), 3.0);  // deep blue, lower right
-          c += blob(d, vec3(-0.10,  0.70, -0.70), vec3(0.16, 0.06, 0.34), 2.6);  // violet, top
-          c += blob(d, vec3( 0.95,  0.20, -0.20), vec3(0.20, 0.05, 0.30), 3.0);  // magenta, right
-          c += blob(d, vec3( 0.30,  0.10,  0.95), vec3(0.22, 0.10, 0.40), 2.0);  // behind the camera, for reflections
+          vec3 c = vec3(0.0); // black backdrop
+          c += 0.12 * blob(d, vec3(-0.95, -0.15, -0.35), vec3(0.40, 0.07, 0.05), 3.2);  // warm red-orange, left
+          c += 0.12 * blob(d, vec3( 0.75, -0.45, -0.50), vec3(0.02, 0.12, 0.40), 3.0);  // deep blue, lower right
+          c += 0.12 * blob(d, vec3(-0.10,  0.70, -0.70), vec3(0.16, 0.06, 0.34), 2.6);  // violet, top
+          c += 0.12 * blob(d, vec3( 0.95,  0.20, -0.20), vec3(0.20, 0.05, 0.30), 3.0);  // magenta, right
+          c += 0.35 * blob(d, vec3( 0.30,  0.10,  0.95), vec3(0.22, 0.10, 0.40), 2.0);  // behind the camera, for reflections
           gl_FragColor = vec4(c * uGain, 1.0);
         }`,
     });
