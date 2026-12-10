@@ -384,6 +384,7 @@
 
 
     // ---------- light theme helpers ----------
+    const tickers = []; // per-frame animators for 3D props, driven by each scene's local time
     const GOLD = "#c2850c", VIO = "#7c3aed", INK = "#1b2333", SUB = "#4a5468", CODEBG = "#1e2433";
     const KW = "#c792ea", FN = "#82aaff", STR = "#c3e88d", NUM = "#f78c6c", CM = "#8a94a8", PL = "#eef1f6";
     function box(g, x, y, w, h, col, { r = 22, fillA = "18", lw = 3, alpha = 1 } = {}) {
@@ -427,24 +428,57 @@
     // ===== STEP 01 · 함수란? — a vending machine: input → function → output (0–7 s) =====
     {
       stepLabel(0, "01", "함수란?", "입력을 받아 일을 하고, 결과를 돌려주는 상자", -4.9, 2.2);
-      card(0, 4.6, 3.1, (g, w, h, s) => {
-        glassFace(g, 3, 3, w - 6, h - 6, 46);
-        tag(g, "자판기와 똑같아요", 44, 70, { color: ACCENT, size: 36 });
-        const kI = appear(s, 0.6), kB = appear(s, 1.2), kO = appear(s, 2.8);
-        text(g, "입력", 150, 175, { size: 38, weight: 800, color: SKY, align: "center", alpha: kI });
-        chip(g, 150, 250, "1000원", SKY, { alpha: kI, size: 36 });
-        chip(g, 150, 350, "콜라 버튼", SKY, { alpha: kI, size: 34 });
-        const fly = expoInOut(prog(s, 1.6, 2.4));
-        if (s > 1.6 && s < 2.5) token(g, lerp(260, 420, fly), 300, "→", SKY, 1 - prog(s, 2.3, 2.5), 34);
-        box(g, w / 2 - 150, 170, 300, 260, ACCENT, { alpha: kB, r: 34, lw: 4 });
-        text(g, "함수", w / 2, 290, { size: 60, weight: 900, align: "center", alpha: kB });
-        text(g, "자판기", w / 2, 350, { size: 34, weight: 700, color: ACCENT, align: "center", alpha: kB });
-        if (kB > 0 && s > 1.6 && s < 2.9) { g.save(); g.globalAlpha = 0.5 + 0.5 * Math.sin(s * 14); dot(g, w / 2, 395, 10, ACCENT, 1, false); g.restore(); }
-        text(g, "출력", w - 150, 175, { size: 38, weight: 800, color: MINT, align: "center", alpha: kO });
-        chip(g, w - 150, 300, "콜라", MINT, { alpha: kO, size: 40, solid: true });
-        if (kO > 0) { g.save(); g.globalAlpha = kO; arrow(g, w / 2 + 160, 300, w - 230, 300, INK, 4, 16); arrow(g, 270, 300, w / 2 - 160, 300, INK, 4, 16); g.restore(); }
-        text(g, "안에서 무슨 일이 일어나는지 몰라도 쓸 수 있어요", w / 2, h - 56, { size: 34, weight: 700, color: SUB, align: "center", alpha: appear(s, 3.8) });
-      }, V(-2.45, -0.25, 0), V(0.03, 0.12, 0), { delay: 0.1 });
+      // a real 3D vending machine: coin in → button → a can drops out
+      const VM = new THREE.Group();
+      const M = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.35, metalness: 0.05, clearcoat: 0.6, clearcoatRoughness: 0.2, ...o });
+      const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); VM.add(m); return m; };
+      const bodyM = M(0xea580c), darkM = M(0x1e2433, { roughness: 0.5 }), whiteM = M(0xf4f6fb);
+      add(new THREE.BoxGeometry(1.8, 2.7, 1.0), bodyM, 0, 0, 0);
+      add(new THREE.BoxGeometry(1.9, 0.22, 1.08), darkM, 0, 1.43, 0);                     // roof
+      add(new THREE.BoxGeometry(1.08, 1.62, 0.06), whiteM, -0.3, 0.38, 0.5);                // shelf back
+      const glassM = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: 0.05, thickness: 0.05, ior: 1.4, transparent: true, opacity: 0.35 });
+      add(new THREE.BoxGeometry(1.08, 1.62, 0.03), glassM, -0.3, 0.38, 0.62);
+      const canCols = [0xe11d48, 0x2563eb, 0x0e9f6e];
+      const canGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.36, 28);
+      const cans = [];
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+        add(new THREE.BoxGeometry(1.0, 0.03, 0.2), whiteM, -0.3, 0.95 - r * 0.52 - 0.2, 0.55);
+        cans.push(add(canGeo, M(canCols[c], { metalness: 0.4, roughness: 0.25 }), -0.62 + c * 0.32, 0.95 - r * 0.52, 0.58));
+      }
+      add(new THREE.BoxGeometry(0.5, 1.62, 0.06), darkM, 0.6, 0.38, 0.52);                  // control panel
+      const disp = add(new THREE.BoxGeometry(0.36, 0.18, 0.03), new THREE.MeshStandardMaterial({ color: 0x0e3b2c, emissive: 0x7df0c0, emissiveIntensity: 0.2 }), 0.6, 1.0, 0.56);
+      add(new THREE.BoxGeometry(0.22, 0.05, 0.03), M(0x000000), 0.6, 0.72, 0.56);           // coin slot
+      const btnGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.05, 24);
+      const btns = canCols.map((c, i) => add(btnGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.1 }), 0.6, 0.42 - i * 0.22, 0.57, Math.PI / 2));
+      add(new THREE.BoxGeometry(1.4, 0.38, 0.08), darkM, 0, -0.95, 0.5);                    // output tray opening
+      const coin = add(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 32), M(0xf5c542, { metalness: 0.9, roughness: 0.2 }), -1.4, 0.9, 1.1, Math.PI / 2);
+      const out = add(canGeo, M(0xe11d48, { metalness: 0.4, roughness: 0.25 }), 0, -0.95, 0.5);
+      mover(0, VM, V(-2.2, -0.35, 0), V(0.05, 0.42, 0), { delay: 0.1 });
+      VM.scale.setScalar(0.92);
+      tickers.push((local) => {
+        const s = local[0] - 0.1;
+        const u = smooth(prog(s, 1.3, 2.1));                        // coin flies into the slot
+        coin.position.set(lerp(-1.4, 0.6, u), lerp(0.9, 0.72, u) + Math.sin(u * Math.PI) * 0.5, lerp(1.1, 0.56, u));
+        coin.rotation.set(Math.PI / 2, 0, s * 6);
+        coin.visible = s < 2.1;
+        const press = prog(s, 2.3, 2.45) * (1 - prog(s, 2.7, 2.9));  // the red button is pressed
+        btns[0].position.z = 0.57 - press * 0.03; btns[0].material.emissiveIntensity = 0.1 + 1.6 * prog(s, 2.3, 2.45) * (1 - prog(s, 3.6, 4.0));
+        disp.material.emissiveIntensity = s > 2.1 && s < 3.4 ? 0.4 + 0.6 * (Math.sin(s * 18) > 0 ? 1 : 0) : 0.2;
+        cans[1].visible = s < 3.2;                                    // a can leaves the shelf…
+        const d = prog(s, 3.3, 4.3), e = easeOutBack(d);              // …and pops out of the tray
+        out.visible = s > 3.3;
+        out.position.set(lerp(0, 0.25, e), lerp(-0.95, -0.9, d), lerp(0.5, 1.35, e));
+        out.rotation.set(0, s * 0.8, 0);
+      });
+      const lab = (str, sub, col, x, y, at) => floatText(0, 2.0, 0.62, (g, w, h, s) => {
+        const k = easeOutExpo(prog(s, at, at + 0.5)); if (k <= 0) return;
+        g.save(); g.globalAlpha = k; rr(g, 6, 6, w - 12, h - 12, 40); g.fillStyle = "#fff"; g.shadowColor = "rgba(30,40,80,0.18)"; g.shadowBlur = 18; g.fill(); g.shadowBlur = 0; g.lineWidth = 4; g.strokeStyle = col; g.stroke(); g.restore();
+        text(g, str, w / 2, 56, { size: 40, weight: 900, color: col, align: "center", alpha: k });
+        text(g, sub, w / 2, 102, { size: 30, weight: 700, color: SUB, align: "center", alpha: k });
+      }, V(x, y, 0.6));
+      lab("① 입력", "1000원 + 콜라 버튼", SKY, -4.3, 0.15, 1.0);
+      lab("② 함수가 처리", "안은 몰라도 OK", ACCENT, -0.1, 0.55, 2.4);
+      lab("③ 출력", "콜라가 나와요", MINT, -0.1, -1.0, 4.0);
       card(0, 3.7, 3.1, (g, w, h, s) => {
         glassFace(g, 3, 3, w - 6, h - 6, 46);
         tag(g, "함수 = 이름 붙은 코드 묶음", 44, 70, { color: VIO, size: 34 });
@@ -879,6 +913,7 @@
         m.obj.rotation.set(m.rot.x + nod + out * 0.25, m.rot.y + sway + out * m.turn, m.rot.z + out * -0.08);
         m.obj.scale.setScalar(Math.max(0.001, m.delay > 0 ? easeOutBack(prog(s, 0, 0.45)) : 1));
       });
+      tickers.forEach((f) => f(local, t));
       // labels slide in from the left and fade up
       labels.forEach((l) => {
         const k = easeOutExpo(prog(local[l.i], -0.15, 0.6));
@@ -923,7 +958,7 @@
     window.ready = (async () => {
       try {
         await Promise.race([
-          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 124px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또똑라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽슨습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파판편펼평프하학한할함해행향현형호화회횟흐힌"), document.fonts.load(`700 30px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또똑라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽슨습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파판편펼평프하학한할함해행향현형호화회횟흐힌"), document.fonts.load(`500 30px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또똑라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽슨습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파판편펼평프하학한할함해행향현형호화회횟흐힌")]),
+          Promise.all([document.fonts.load(`700 120px Inter`), document.fonts.load(`500 30px Inter`), document.fonts.load(`400 25px "JetBrains Mono"`), document.fonts.load(`900 124px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파편펼평프하학한할함해행향현형호화회횟흐힌"), document.fonts.load(`700 30px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파편펼평프하학한할함해행향현형호화회횟흐힌"), document.fonts.load(`500 30px "Noto Sans KR"`, "가각간값강같개거걸것게겨결겼경계고골곱곳공과괄귀규균그글기길까깔꾼뀌끔끝나남내낸냅너널넣녕높놓누눕눗느는능니다닥달담답대더데도돌동되된됩두뒀드든들듭따딱때떻떼또라란래러려력렴렷렸로록론률르른를름릇리릭린림마만많맞매먼며면명모몰몸무묶미민바밖반받발밝방배버번벌법변보복본부분불붙블비빈빛사산상새생서선셈손쇄수순숫쉬쉽습시식실썬쓰쓸씀씩아안않야약양어언얼업없엇었에엔여영예오와왜왼요용우운울워원위유율으은을음의이인일읽입있자작잘장재저적전절점접정제져조좌주준줄중줘즉지직진질집짜짧쪽찍차찾책처체쳐최추출측치칙칠칸커코콜크큰클키택터통트튼틀파편펼평프하학한할함해행향현형호화회횟흐힌")]),
           new Promise((r) => setTimeout(r, 3000)),
         ]);
       } catch (e) { /* system fonts are fine */ }
