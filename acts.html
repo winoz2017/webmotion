@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>사도행전, 한눈에 보기</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: "Noto Sans KR", -apple-system, system-ui, sans-serif; }
+    /* the 1080x1920 (9:16) frame, letterboxed to fit any window */
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(100vw, calc(100vh * 9 / 16)); aspect-ratio: 9 / 16; overflow: hidden; container-type: size; background: #fff; }
+    #bg { position: absolute; inset: 0; }
+    #rays { position: absolute; left: 50%; top: 42%; width: 260cqh; height: 260cqh; margin: -130cqh 0 0 -130cqh; border-radius: 50%;
+      background: repeating-conic-gradient(rgba(255, 255, 255, 0.22) 0 6deg, transparent 6deg 15deg); }
+    #dots { position: absolute; inset: 0; background-image: radial-gradient(rgba(0, 0, 0, 0.16) 18%, transparent 19%); background-size: 2.2cqw 2.2cqw; mask-image: linear-gradient(transparent 55%, #000); -webkit-mask-image: linear-gradient(transparent 55%, #000); }
+    #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
+    #grain { position: absolute; inset: 0; pointer-events: none; opacity: 0.18; mix-blend-mode: multiply;
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.35  0 0 0 0 0.28  0 0 0 0 0.2  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+    #border { position: absolute; inset: 1.6cqw; border: 0.7cqw solid #1a1420; border-radius: 3cqw; pointer-events: none; box-shadow: 0 0 0 2cqw #fffaf0; }
+
+    /* captions: part of the picture, driven by t */
+    .cap { position: absolute; left: 7cqw; right: 7cqw; pointer-events: none; text-align: center; color: #1a1420; }
+    #top { top: 5.2cqh; }
+    #tag { display: inline-block; font: 900 3.6cqw/1 "Noto Sans KR", sans-serif; letter-spacing: 0.06em; padding: 1.4cqw 3cqw; border-radius: 99px; background: #1a1420; color: #ffe15a; border: 0.5cqw solid #1a1420; }
+    #title { margin-top: 2.2cqw; font: 400 9.2cqw/1.12 "Black Han Sans", "Noto Sans KR", sans-serif; letter-spacing: -0.01em; color: #fff;
+      -webkit-text-stroke: 1.9cqw #1a1420; paint-order: stroke fill; text-shadow: 0 1.2cqw 0 #1a1420; word-break: keep-all; }
+    #bottom { bottom: 6.4cqh; }
+    #body { display: inline-block; font: 700 4.7cqw/1.45 "Noto Sans KR", sans-serif; padding: 3cqw 4.4cqw; border-radius: 4cqw; background: #fffaf0; border: 0.7cqw solid #1a1420; box-shadow: 0 1.3cqw 0 #1a1420; word-break: keep-all; }
+    #body b { color: #e0452b; }
+    #verse { margin-top: 3.6cqw; font: 700 3.5cqw/1.4 "Noto Sans KR", sans-serif; color: #1a1420; display: inline-block; padding: 1.2cqw 3.2cqw; border-radius: 99px; background: #ffe15a; border: 0.5cqw solid #1a1420; word-break: keep-all; }
+    .blank { visibility: hidden; }
+
+    .lbl { position: absolute; pointer-events: none; transform: translate(-50%, -50%); white-space: nowrap; font: 900 3.6cqw/1 "Noto Sans KR", sans-serif; color: #1a1420; padding: 1.3cqw 2.6cqw; border-radius: 99px; background: #fffaf0; border: 0.55cqw solid #1a1420; box-shadow: 0 0.8cqw 0 #1a1420; }
+    .lbl.sm { font-size: 2.6cqw; padding: 0.8cqw 1.6cqw; border-width: 0.4cqw; box-shadow: 0 0.5cqw 0 #1a1420; }
+    .lbl small { font-weight: 700; font-size: 0.78em; opacity: 0.7; margin-left: 0.6em; }
+    #legend { position: absolute; left: 6cqw; right: 6cqw; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.6cqw 1.8cqw; pointer-events: none; }
+    #legend span { font: 700 3.2cqw/1 "Noto Sans KR", sans-serif; color: #1a1420; padding: 1.1cqw 2.2cqw 1.1cqw 1.4cqw; border-radius: 99px; background: #fffaf0; border: 0.45cqw solid #1a1420; display: inline-flex; align-items: center; gap: 1.2cqw; }
+    #legend i { width: 2.6cqw; height: 2.6cqw; border-radius: 50%; border: 0.45cqw solid #1a1420; display: inline-block; }
+
+    #wipe { position: absolute; top: -10%; height: 120%; width: 200%; left: -300%; pointer-events: none; transform: skewX(-12deg);
+      background: repeating-linear-gradient(90deg, #ffe15a 0 18%, #1a1420 18% 21%, #ff7a59 21% 46%, #1a1420 46% 49%, #ffe15a 49% 100%); }
+
+    /* time bar: HTML over the frame, never part of the picture */
+    .bar { position: fixed; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(94vw, 560px); box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+      padding: 7px 12px 7px 7px; border-radius: 16px; background: rgba(26, 20, 32, 0.82); border: 2px solid #1a1420; color: #fff; user-select: none; -webkit-user-select: none; transition: opacity .35s, transform .35s; z-index: 5; }
+    .bar.hide { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+    .bar button { flex: none; width: 34px; height: 34px; border-radius: 10px; border: 0; cursor: pointer; background: #ffe15a; color: #1a1420; display: grid; place-items: center; }
+    .bar button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .bar button svg { width: 16px; height: 16px; }
+    .track { position: relative; flex: 1; height: 22px; cursor: pointer; touch-action: none; }
+    .segs { position: absolute; inset: 0; display: flex; gap: 2px; }
+    .seg { position: relative; height: 100%; border-radius: 6px; overflow: hidden; background: rgba(255, 255, 255, 0.14); }
+    .seg i { position: absolute; inset: 0; width: 0; background: #ffe15a; }
+    .seg.on { box-shadow: inset 0 0 0 1px #fff; }
+    .knob { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: #fff; pointer-events: none; }
+    .time { flex: none; font: 500 12px/1 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .scene-name { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(max(10px, env(safe-area-inset-bottom)) + 56px); font: 700 13px/1 "Noto Sans KR", sans-serif; color: #fff; background: rgba(26, 20, 32, 0.82); padding: 6px 12px; border-radius: 99px; z-index: 5; transition: opacity .35s; pointer-events: none; }
+    .bar.hide + .scene-name { opacity: 0; }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <div id="bg"></div>
+    <div id="rays"></div>
+    <div id="dots"></div>
+    <canvas id="stage" width="1080" height="1920"></canvas>
+    <div id="labels"></div>
+    <div id="legend"></div>
+    <div class="cap" id="top"><div id="tag"></div><div id="title"></div></div>
+    <div class="cap" id="bottom"><div id="body"></div><br /><div id="verse"></div></div>
+    <div id="grain"></div>
+    <div id="border"></div>
+    <div id="wipe"></div>
+  </div>
+  <div class="bar" id="bar">
+    <button id="playBtn" type="button" aria-label="Pause"><svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+    <div class="track" id="track" role="slider" aria-label="Timeline" aria-valuemin="0" tabindex="0"><div class="segs" id="segs"></div><div class="knob" id="knob"></div></div>
+    <div class="time" id="time">00.0</div>
+  </div>
+  <div class="scene-name" id="sceneName"></div>
+
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+
+    /*
+      사도행전, 한눈에 보기 — 9:16 (1080x1920) cel-animation, about 75 s.
+      Cel look: three-tone toon shading, black ink outlines (inverted hull),
+      flat colour backgrounds with halftone and sun rays, objects animated "on twos" (12 fps)
+      while the camera moves smoothly, and a striped wipe between scenes.
+        window.renderAt(t) · window.ready · ?t=12.5 hold a frame · ?ui=0 hide the bar · ?twos=0 smooth motion
+    */
+
+    const params = new URLSearchParams(location.search);
+    const W = 1080, H = 1920, INK = 0x1a1420;
+    const ON_TWOS = params.get("twos") !== "0";
+
+    // ---------- small helpers ----------
+    const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const seg = (u, a, b) => clamp((u - a) / (b - a));
+    const ease = (k) => k * k * (3 - 2 * k);
+    const easeOut = (k) => 1 - Math.pow(1 - k, 3);
+    const back = (k) => { const c = 2.2; return k <= 0 ? 0 : k >= 1 ? 1 : 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+    const bounce = (k) => {
+      if (k <= 0) return 0; if (k >= 1) return 1;
+      const n = 7.5625, d = 2.75;
+      if (k < 1 / d) return n * k * k;
+      if (k < 2 / d) return n * (k -= 1.5 / d) * k + 0.75;
+      if (k < 2.5 / d) return n * (k -= 2.25 / d) * k + 0.9375;
+      return n * (k -= 2.625 / d) * k + 0.984375;
+    };
+    const pop = (u, a, d = 0.45) => back(seg(u, a, a + d));
+    // camera that fits content (centre cy, height hc) into the free band between the title and the caption box
+    const TAN = Math.tan(THREE.MathUtils.degToRad(17.5));
+    function fit(cy, hc, x = 0, lift = 0.6) { const d = hc / (1.04 * TAN), y0 = cy - 0.06 * d * TAN; return [[x, y0 + lift, d], [x, y0, 0]]; }
+    const hash = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    const mixHex = (a, b, k) => { const c = new THREE.Color(a).lerp(new THREE.Color(b), k); return "#" + c.getHexString(); };
+
+    // ---------- renderer, camera, lights ----------
+    const canvas = document.getElementById("stage");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W, H, false);
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, W / H, 0.1, 200);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+    sun.position.set(4, 7, 6);
+    scene.add(sun, new THREE.AmbientLight(0xffffff, 1.15));
+
+    // three hard tones = the cel look
+    const tones = new Uint8Array([110, 110, 110, 255, 190, 190, 190, 255, 255, 255, 255, 255]);
+    const gradientMap = new THREE.DataTexture(tones, 3, 1, THREE.RGBAFormat);
+    gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
+    gradientMap.needsUpdate = true;
+
+    const toonCache = new Map();
+    function toon(color, unique = false) {
+      if (!unique && toonCache.has(color)) return toonCache.get(color);
+      const m = new THREE.MeshToonMaterial({ color, gradientMap });
+      if (!unique) toonCache.set(color, m);
+      return m;
+    }
+    const flatCache = new Map();
+    function flat(color, opacity = 1) {
+      const key = color + ":" + opacity;
+      if (!flatCache.has(key)) flatCache.set(key, new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }));
+      return flatCache.get(key);
+    }
+
+    // ink outline: back faces pushed out along smoothed normals, thickness constant on screen
+    const outlineCache = new Map();
+    function outlineMat(k) {
+      if (!outlineCache.has(k)) outlineCache.set(k, new THREE.ShaderMaterial({
+        uniforms: { k: { value: k }, ink: { value: new THREE.Color(INK) } },
+        vertexShader: `uniform float k; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vec3 n = normalize(normalMatrix * normal); mv.xyz += n * k * (-mv.z); gl_Position = projectionMatrix * mv; }`,
+        fragmentShader: `uniform vec3 ink; void main(){ gl_FragColor = vec4(ink, 1.0); }`,
+        side: THREE.BackSide,
+      }));
+      return outlineCache.get(k);
+    }
+    const hullCache = new WeakMap();
+    function hullGeo(g) {
+      let h = hullCache.get(g);
+      if (!h) {
+        h = new THREE.BufferGeometry();
+        h.setAttribute("position", g.getAttribute("position").clone());
+        if (g.index) h.setIndex(g.index.clone());
+        h = mergeVertices(h, 1e-3);
+        h.computeVertexNormals();
+        hullCache.set(g, h);
+      }
+      return h;
+    }
+    // a toon mesh with its ink line; opts: { mat, line: thickness or 0 }
+    function M(geo, color, opts = {}) {
+      const mesh = new THREE.Mesh(geo, opts.mat || toon(color, opts.unique));
+      const line = opts.line ?? 0.0026;
+      if (line > 0) mesh.add(new THREE.Mesh(hullGeo(geo), outlineMat(line)));
+      return mesh;
+    }
+
+    // shared geometry
+    const G = {
+      box: new THREE.BoxGeometry(1, 1, 1),
+      ball: new THREE.SphereGeometry(1, 28, 18),
+      lowBall: new THREE.IcosahedronGeometry(1, 1),
+      cyl: new THREE.CylinderGeometry(1, 1, 1, 28),
+      cone: new THREE.ConeGeometry(1, 1, 24),
+      capsule: new THREE.CapsuleGeometry(0.5, 1, 6, 14),
+      oct: new THREE.OctahedronGeometry(1, 0),
+    };
+    function starGeo(r1, r2, depth) {
+      const s = new THREE.Shape();
+      for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? r2 : r1; i ? s.lineTo(Math.cos(a) * r, Math.sin(a) * r) : s.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+      const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: depth * 0.4, bevelSize: r2 * 0.12, bevelSegments: 1 });
+      g.center();
+      return g;
+    }
+    G.star = starGeo(1, 0.45, 0.3);
+    function heartHalf(side) {
+      const s = new THREE.Shape(), k = side;
+      s.moveTo(0, -1.0);
+      s.bezierCurveTo(k * 0.45, -0.55, k * 1.1, -0.15, k * 1.05, 0.35);
+      s.bezierCurveTo(k * 1.0, 0.85, k * 0.45, 1.0, 0, 0.55);
+      // jagged crack down the middle
+      s.lineTo(k * 0.12, 0.3); s.lineTo(-k * 0.06, 0.05); s.lineTo(k * 0.1, -0.25); s.lineTo(-k * 0.04, -0.55); s.lineTo(0, -1.0);
+      const g = new THREE.ExtrudeGeometry(s, { depth: 0.35, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.08, bevelSegments: 2, curveSegments: 18 });
+      g.translate(0, 0, -0.17);
+      return g;
+    }
+
+    function place(o, x = 0, y = 0, z = 0, sx = 1, sy = sx, sz = sx) { o.position.set(x, y, z); o.scale.set(sx, sy, sz); return o; }
+    const rot = (o, x = 0, y = 0, z = 0) => { o.rotation.set(x, y, z); return o; };
+    const setS = (o, k) => o.scale.setScalar(Math.max(1e-4, k));
+
+    // little toon person (body, head, hair/headcloth)
+    function person(robe, skin = 0xf1c49a, cloth = null) {
+      const g = new THREE.Group();
+      g.add(place(M(G.capsule, robe), 0, 0.55, 0, 0.55, 0.55, 0.5));
+      g.add(place(M(G.ball, skin), 0, 1.28, 0, 0.27));
+      if (cloth) g.add(place(M(G.ball, cloth, { line: 0.0016 }), 0, 1.36, -0.03, 0.3, 0.24, 0.3));
+      return g;
+    }
+
+    // ---------- scenes ----------
+    // Each scene: name, dur, bg(u) -> [top, bottom, raysOpacity], build() -> group, update(group, uq, u), cam(u) -> [pos, look], caps
+    const SCENES = [];
+    const S = (def) => SCENES.push(def);
+    const ROBES = [0xe0452b, 0x3d7be0, 0xf2d64e, 0x5bbf6a, 0xc05bd0, 0xf2a03d, 0x2e9c8f, 0x7a64d8, 0xe05b97, 0xb86b3c, 0x8a5a3c, 0x4fb3ff];
+    const flame = (s = 1) => {
+      const f = new THREE.Group();
+      f.add(place(M(G.cone, 0xff6a2b, { line: 0.0014 }), 0, 0, 0, 0.13 * s, 0.38 * s, 0.13 * s));
+      f.add(place(M(G.cone, 0xffd23f, { line: 0 }), 0, -0.04 * s, 0.06 * s, 0.07 * s, 0.22 * s, 0.07 * s));
+      return f;
+    };
+    const flicker = (f, u, i, k) => f.scale.set(Math.max(1e-4, k * (1 + 0.1 * Math.sin(u * 19 + i))), Math.max(1e-4, k * (1 + 0.18 * Math.sin(u * 23 + i * 2))), Math.max(1e-4, k));
+    const ground = (g, color, y = -2.05, w = 2.6, d = 1.7) => { const m = place(M(G.cyl, color), 0, y - 0.15, 0, w, 0.3, d); g.add(m); return m; };
+    function crowdRing(g, n, y, r1, r2, at, scale = 0.32) {
+      const list = [];
+      for (let i = 0; i < n; i++) {
+        const a = Math.PI * (0.05 + 0.9 * (i / (n - 1))), r = r1 + hash(i + 3) * (r2 - r1);
+        const p = person(ROBES[i % ROBES.length], hash(i) > 0.5 ? 0xf1c49a : 0xc98d5e, i % 3 ? null : 0xf2efe6);
+        place(p, Math.cos(a) * r * 1.2, y, -Math.sin(a) * r * 0.8 - 0.4, scale);
+        p.userData.at = at + hash(i + 11) * 0.8; p.userData.s = scale;
+        g.add(p); list.push(p);
+      }
+      return list;
+    }
+
+    // 0. title — a scroll unrolls
+    S({
+      name: "사도행전", dur: 5,
+      bg: () => ["#ff9f6b", "#ffd36b", 0.55],
+      build() {
+        const g = new THREE.Group();
+        const paper = place(M(G.box, 0xf6ead0), 0, 0, 0, 1, 3.0, 0.05); g.add(paper);
+        const lines = new THREE.Group(); g.add(lines);
+        for (let i = 0; i < 7; i++) lines.add(place(new THREE.Mesh(G.box, flat(0xb59b6c)), 0, 0.75 - i * 0.28, 0.04, 2.0 - (i % 3) * 0.35, 0.06, 0.01));
+        const fl = flame(2.4); place(fl, 0, 1.05, 0.1); g.add(fl); fl.position.y = 0.95;
+        const rods = [];
+        for (const s of [-1, 1]) {
+          const r = new THREE.Group(); g.add(r); rods.push(r); r.userData.s = s;
+          r.add(place(M(G.cyl, 0x8c5a2b), 0, 0, 0.05, 0.2, 3.3, 0.2));
+          for (const y of [-1.8, 1.8]) r.add(place(M(G.ball, 0xf2c14e, { line: 0.0014 }), 0, y, 0.05, 0.17));
+        }
+        const sparks = new THREE.Group(); g.add(sparks);
+        for (let i = 0; i < 14; i++) { const s = new THREE.Mesh(G.star, flat(i % 3 ? 0xfff6c8 : 0xffffff)); const a = hash(i) * Math.PI * 2, r = 1.9 + hash(i + 9) * 1.1; place(s, Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.95, 0.8, 0.12); sparks.add(s); }
+        Object.assign(g.userData, { paper, lines, rods, sparks, fl });
+        return g;
+      },
+      update(g, u) {
+        const { paper, lines, rods, sparks, fl } = g.userData;
+        const drop = bounce(seg(u, 0, 0.9)), open = back(seg(u, 1.0, 2.0));
+        g.position.y = (1 - drop) * 8;
+        const half = lerp(0.2, 1.45, open);
+        rods.forEach((r) => { r.position.x = r.userData.s * half; r.rotation.y = u * 4 * r.userData.s; });
+        paper.scale.x = Math.max(1e-4, half * 2); lines.scale.x = Math.max(1e-4, open);
+        flicker(fl, u, 0, pop(u, 1.9));
+        sparks.children.forEach((s, i) => { setS(s, 0.12 * pop(u, 2.2 + i * 0.07, 0.4) * (0.75 + 0.25 * Math.sin(u * 6 + i))); s.rotation.z = u + i; });
+      },
+      cam: () => fit(0, 4.6),
+      caps: [
+        { at: 0.5, tag: "누가가 쓴 두 번째 책 · 28장" },
+        { at: 0.9, title: "사도행전,<br>한눈에 보기" },
+        { at: 2.6, body: "예수님이 하늘로 올라가신 뒤<br><b>성령</b>과 함께 시작된 교회 이야기" },
+      ],
+    });
+
+    // 1. ascension and the promise (ch. 1)
+    S({
+      name: "1장 승천", dur: 6,
+      bg: () => ["#7cc8ff", "#e4f6ff", 0.4],
+      build() {
+        const g = new THREE.Group();
+        g.add(place(M(G.ball, 0x6fbf5a), 0, -3.3, 0, 3.4, 1.6, 2.2));
+        const ds = [];
+        for (let i = 0; i < 6; i++) {
+          const x = -1.9 + i * 0.76, p = person(ROBES[i], 0xe7b48a, i % 2 ? 0xf2efe6 : null);
+          place(p, x, -2.05 + Math.abs(x) * -0.08, 1.0 - Math.abs(x) * 0.2, 0.62); p.rotation.set(-0.18, -x * 0.25, 0); g.add(p); ds.push(p);
+        }
+        const jesus = new THREE.Group(); g.add(jesus);
+        jesus.add(place(new THREE.Mesh(G.ball, flat(0xfff3a6, 0.6)), 0, 0.75, -0.2, 0.95));
+        jesus.add(place(person(0xfffaf0, 0xf1c49a, 0x8a5a3c), 0, 0, 0, 1));
+        const cloud = new THREE.Group(); place(cloud, 0, 2.25, 0.6); g.add(cloud);
+        [[-0.6, 0, 0.42], [0, 0.18, 0.55], [0.6, 0, 0.42], [-1.05, -0.12, 0.3], [1.05, -0.12, 0.3]].forEach(([x, y, s]) => cloud.add(place(M(G.ball, 0xffffff), x, y, 0, s, s * 0.8, s * 0.7)));
+        const angels = [-1.5, 1.5].map((x) => { const a = person(0xffffff, 0xf1c49a, 0xfff3a6); place(a, x, 0.1, 0.4, 0.55); g.add(a); return a; });
+        Object.assign(g.userData, { jesus, cloud, angels });
+        return g;
+      },
+      update(g, u) {
+        const { jesus, cloud, angels } = g.userData;
+        const k = ease(seg(u, 0.9, 3.4));
+        jesus.position.set(0, lerp(-1.65, 2.0, k), 0.2);
+        setS(jesus, lerp(0.7, 0.55, k) * pop(u, 0.2));
+        jesus.visible = u < 3.5;
+        setS(cloud, pop(u, 2.2, 0.5)); cloud.position.x = Math.sin(u) * 0.1;
+        angels.forEach((a, i) => { setS(a, 0.55 * pop(u, 4.0 + i * 0.15)); a.position.y = 0.1 + Math.sin(u * 3 + i) * 0.08; });
+      },
+      cam: (u) => fit(0.2, lerp(5.2, 4.8, ease(seg(u, 0, 6)))),
+      caps: [
+        { at: 0.2, tag: "1장 · 승천", title: "땅끝까지<br>증인이 되라" },
+        { at: 0.5, body: "부활하신 예수님은 <b>성령</b>을 약속하시고<br>제자들이 보는 앞에서 하늘로 올라가셨습니다" },
+        { at: 4.0, body: "‘올라가신 그대로 다시 오시리라’<br>제자들은 모여 기도하며 기다립니다" },
+        { at: 0.5, verse: "예루살렘과 온 유대와 사마리아와 땅 끝까지 · 행 1:8" },
+      ],
+    });
+
+    // 2. Pentecost (ch. 2)
+    S({
+      name: "2장 오순절", dur: 6.5,
+      bg: (u) => { const k = ease(seg(u, 1.6, 2.2)); return [mixHex("#ffb36b", "#ff7a4a", k), mixHex("#ffe1a1", "#ffd27a", k), 0.3 + 0.35 * k]; },
+      build() {
+        const g = new THREE.Group();
+        ground(g, 0xd9b98a, -2.0, 2.7, 1.7);
+        const ds = [], flames = [];
+        for (let i = 0; i < 12; i++) {
+          const back = i >= 6, x = -1.85 + (i % 6) * 0.74 + (back ? 0.37 : 0);
+          const p = person(ROBES[i], i % 3 ? 0xe7b48a : 0xc98d5e, i % 2 ? 0xf2efe6 : null);
+          place(p, x, back ? -1.9 : -2.0, back ? -0.5 : 0.7, 0.58); g.add(p); ds.push(p);
+          const f = flame(1); f.position.set(0, 1.85, 0); p.add(f); flames.push(f);
+        }
+        const wind = new THREE.Group(); place(wind, 0, 0.5, 0); g.add(wind);
+        for (let i = 0; i < 3; i++) { const t = new THREE.Mesh(new THREE.TorusGeometry(1.3 + i * 0.5, 0.035, 6, 48, 4.2), flat(0xffffff, 0.8)); t.rotation.x = Math.PI / 2 - 0.25; t.userData.sp = 2.5 + i; wind.add(t); }
+        const crowd = crowdRing(g, 30, -2.05, 2.0, 2.6, 3.5);
+        Object.assign(g.userData, { ds, flames, wind, crowd });
+        return g;
+      },
+      update(g, u) {
+        const { ds, flames, wind, crowd } = g.userData;
+        setS(wind, ease(seg(u, 0.4, 1.0)) * (1 - ease(seg(u, 2.4, 3.0))));
+        wind.children.forEach((t, i) => { t.rotation.z = u * t.userData.sp; t.position.y = Math.sin(u * 4 + i) * 0.15; });
+        flames.forEach((f, i) => flicker(f, u, i, pop(u, 1.7 + i * 0.07, 0.35)));
+        ds.forEach((p, i) => { p.position.y = (i >= 6 ? -1.9 : -2.0) + (u > 2.6 && u < 3.6 ? Math.abs(Math.sin(u * 8 + i)) * 0.08 : 0); });
+        crowd.forEach((p) => setS(p, p.userData.s * pop(u, p.userData.at, 0.35)));
+      },
+      cam: (u) => fit(0.1, lerp(4.4, 5.4, ease(seg(u, 2.8, 4.4))), 0, 1.8),
+      overlay(u) {
+        if (u < 3.6) return [];
+        const n = Math.round(3000 * ease(seg(u, 3.6, 5.2)) / 10) * 10;
+        return [[new THREE.Vector3(0, 1.55, 0), `세례 받은 사람 <b style="color:#e0452b">${n.toLocaleString()}</b>명`, pop(u, 3.6)]];
+      },
+      caps: [
+        { at: 0.2, tag: "2장 · 오순절", title: "성령이<br>임하시다" },
+        { at: 0.5, body: "급하고 강한 바람 같은 소리와 함께<br>불의 혀처럼 갈라지는 것이 임했습니다" },
+        { at: 3.6, body: "베드로의 설교를 듣고<br>그날 <b>3,000명</b>이 세례를 받았습니다" },
+        { at: 3.6, verse: "회개하여 … 세례를 받고 죄 사함을 받으라 · 행 2:38" },
+      ],
+    });
+
+    // 3. the Jerusalem church (ch. 3–5)
+    S({
+      name: "3–5장 교회", dur: 6,
+      bg: () => ["#8fd3ff", "#fff1c9", 0.35],
+      build() {
+        const g = new THREE.Group();
+        ground(g, 0xe8dcc0, -2.0, 2.6, 1.6);
+        for (const x of [-1.25, 1.25]) g.add(place(M(G.cyl, 0xf6eedb), x, -0.75, -0.4, 0.22, 2.5, 0.22));
+        const arch = M(new THREE.TorusGeometry(1.25, 0.2, 12, 36, Math.PI), 0xf2c14e); place(arch, 0, 0.5, -0.4); g.add(arch);
+        const man = person(0x9a8a6a, 0xe7b48a, 0x6b4528); place(man, 0, -2.0, 0.6, 0.7); g.add(man);
+        const peter = person(0x3d7be0, 0xe7b48a, 0xf2efe6); place(peter, -1.0, -2.0, 0.4, 0.68); peter.rotation.y = 0.5; g.add(peter);
+        const john = person(0xe0452b, 0xf1c49a, null); place(john, 1.0, -2.0, 0.4, 0.66); john.rotation.y = -0.5; g.add(john);
+        const sparks = [];
+        for (let i = 0; i < 8; i++) { const s = new THREE.Mesh(G.star, flat(0xfff3a6)); const a = (i / 8) * Math.PI * 2; place(s, Math.cos(a) * 0.75, -0.6 + Math.sin(a) * 0.75, 0.9, 0.1); g.add(s); sparks.push(s); }
+        const bread = new THREE.Group(); place(bread, 0, -1.55, 1.3); g.add(bread);
+        bread.add(place(M(G.cyl, 0x8a5a3c), 0, 0, 0, 0.55, 0.06, 0.4));
+        for (let i = 0; i < 3; i++) bread.add(place(M(G.ball, 0xd9a24e, { line: 0.0014 }), -0.3 + i * 0.3, 0.1, 0, 0.14, 0.08, 0.12));
+        Object.assign(g.userData, { man, sparks, bread });
+        return g;
+      },
+      update(g, u) {
+        const { man, sparks, bread } = g.userData;
+        const up = back(seg(u, 1.6, 2.2));
+        man.scale.set(0.7, Math.max(1e-4, 0.7 * lerp(0.55, 1, up)), 0.7);
+        man.position.y = -2.0 + (u > 2.3 && u < 4.2 ? Math.abs(Math.sin((u - 2.3) * 6)) * 0.45 : 0);
+        sparks.forEach((s, i) => { setS(s, 0.12 * pop(u, 1.6 + i * 0.04, 0.3) * (1 - seg(u, 3.4, 3.8))); s.rotation.z = u * 2 + i; });
+        setS(bread, pop(u, 4.2)); bread.rotation.y = Math.sin(u * 2) * 0.2;
+      },
+      cam: () => fit(0.0, 4.6),
+      caps: [
+        { at: 0.2, tag: "3–5장 · 예루살렘 교회", title: "일어나<br>걸으라" },
+        { at: 0.5, body: "성전 미문 앞, 나면서 걷지 못하던 사람이<br><b>예수의 이름</b>으로 일어나 뛰며 걷습니다" },
+        { at: 4.2, body: "성도들은 날마다 모여 떡을 떼고 기도하며<br>가진 것을 <b>서로 나누었습니다</b>" },
+        { at: 0.5, verse: "은과 금은 내게 없거니와 내게 있는 이것을 네게 주노니 · 행 3:6" },
+      ],
+    });
+
+    // 4. Stephen and the scattering (ch. 6–8:4)
+    S({
+      name: "7장 스데반", dur: 6.5,
+      bg: (u) => { const k = ease(seg(u, 4.4, 5.0)); return [mixHex("#ffcf8a", "#5d4a7a", k), mixHex("#fff0c9", "#a387b5", k), 0.4 * (1 - k)]; },
+      build() {
+        const g = new THREE.Group();
+        ground(g, 0xc9b48a, -2.0, 2.6, 1.7);
+        const stephen = person(0x3d7be0, 0xe7b48a, 0x8a5a3c); place(stephen, 0, -2.0, 0.5, 0.75); g.add(stephen);
+        const beam = place(new THREE.Mesh(G.cone, flat(0xfff3a6, 0.45)), 0, 1.0, 0.3, 1.0, 6.0, 1.0); g.add(beam);
+        const saul = person(0x6b4226, 0xe7b48a, 0x2a1a12); place(saul, 1.75, -2.0, -0.4, 0.62); saul.rotation.y = -0.7; g.add(saul);
+        for (let i = 0; i < 3; i++) g.add(place(M(G.box, ROBES[i + 3], { line: 0.0012 }), 1.15, -1.93 + i * 0.09, -0.25, 0.45, 0.08, 0.3));
+        const stones = [];
+        for (let i = 0; i < 9; i++) { const s = place(M(G.lowBall, 0x9a948a, { line: 0.0014 }), 0, 0, 0, 0.12 + hash(i) * 0.05); s.userData = { side: i % 2 ? 1 : -1, at: 1.8 + i * 0.22, h: hash(i + 5) }; g.add(s); stones.push(s); }
+        const runners = [];
+        for (let i = 0; i < 16; i++) { const p = person(ROBES[i % 12], 0xe7b48a, i % 2 ? 0xf2efe6 : null); setS(p, 0.28); p.userData.a = (i / 16) * Math.PI * 2 + 0.2; g.add(p); runners.push(p); }
+        Object.assign(g.userData, { stephen, beam, stones, runners, saul });
+        return g;
+      },
+      update(g, u) {
+        const { stephen, beam, stones, runners } = g.userData;
+        beam.scale.set(Math.max(1e-4, ease(seg(u, 0.5, 1.1))), 6, Math.max(1e-4, ease(seg(u, 0.5, 1.1))));
+        beam.visible = u < 4.6;
+        stones.forEach((s) => {
+          const { side, at, h } = s.userData, k = seg(u, at, at + 0.45);
+          s.visible = k > 0 && u < 4.6;
+          s.position.set(lerp(side * 3.0, side * 0.35, k), lerp(-0.6, -1.0 - h * 0.6, k) + Math.sin(k * Math.PI) * 1.2, lerp(1.5, 0.6, k));
+          s.rotation.set(u * 5, u * 4, 0);
+        });
+        stephen.scale.set(0.75, Math.max(1e-4, 0.75 * lerp(1, 0.62, ease(seg(u, 3.4, 3.9)))), 0.75);
+        stephen.visible = u < 4.6;
+        runners.forEach((p, i) => {
+          const k = ease(seg(u, 4.6 + hash(i) * 0.3, 6.3));
+          p.visible = u >= 4.6;
+          const r = lerp(0.2, 2.6, k);
+          p.position.set(Math.cos(p.userData.a) * r, -2.0 + Math.abs(Math.sin(u * 10 + i)) * 0.06, Math.sin(p.userData.a) * r * 0.6 + 0.3);
+          p.rotation.y = Math.PI / 2 - p.userData.a;
+        });
+      },
+      cam: () => fit(0.1, 4.8),
+      overlay: (u) => (u > 1.2 && u < 4.6 ? [[new THREE.Vector3(1.75, -0.7, -0.4), "청년 사울", pop(u, 1.2), "sm"]] : []),
+      caps: [
+        { at: 0.2, tag: "6–8장 · 첫 순교자", title: "스데반" },
+        { at: 0.5, body: "스데반은 하늘이 열린 것을 보며<br>돌에 맞으면서도 <b>원수를 위해 기도</b>합니다" },
+        { at: 0.5, verse: "주여 이 죄를 그들에게 돌리지 마옵소서 · 행 7:60" },
+        { at: 4.6, tag: "8장 · 흩어진 교회", title: "흩어지며<br>퍼지다" },
+        { at: 4.7, body: "박해로 성도들이 흩어졌지만<br>흩어진 곳마다 <b>복음을 전했습니다</b>" },
+        { at: 4.7, verse: "흩어진 사람들이 두루 다니며 복음의 말씀을 전할새 · 행 8:4" },
+      ],
+    });
+
+    // 5. Philip and the Ethiopian (ch. 8)
+    S({
+      name: "8장 빌립", dur: 6,
+      bg: () => ["#ffd27a", "#fff3d6", 0.45],
+      build() {
+        const g = new THREE.Group();
+        g.add(place(M(G.box, 0xe9cf8f), 0, -2.1, 0, 9, 0.14, 1.8));
+        g.add(place(M(G.box, 0xc9a86a, { line: 0 }), 0, -2.02, 0, 9, 0.02, 0.9));
+        const chariot = new THREE.Group(); g.add(chariot);
+        chariot.add(place(M(G.box, 0x8c2433), 0, -1.45, 0, 1.0, 0.55, 0.7));
+        for (const z of [-0.42, 0.42]) { const w = place(M(G.cyl, 0x6b4528), -0.05, -1.65, z, 0.38, 0.08, 0.38); w.rotation.x = Math.PI / 2; chariot.add(w); }
+        const horse = new THREE.Group(); place(horse, 1.25, 0, 0); chariot.add(horse);
+        horse.add(place(M(G.capsule, 0x8a5a3c), 0, -1.35, 0, 0.42, 0.42, 0.42)).children.at(-1).rotation.z = Math.PI / 2;
+        horse.children[0].rotation.z = Math.PI / 2;
+        horse.add(place(M(G.box, 0x8a5a3c), 0.45, -0.95, 0, 0.2, 0.5, 0.2));
+        horse.add(place(M(G.box, 0x8a5a3c), 0.6, -0.75, 0, 0.36, 0.18, 0.18));
+        for (const x of [-0.25, 0.25]) horse.add(place(M(G.cyl, 0x6b4528, { line: 0.0012 }), x, -1.85, 0, 0.05, 0.5, 0.05));
+        const eunuch = person(0x7a64d8, 0x7a4a2c, 0xf2d64e); place(eunuch, -0.15, -1.55, 0, 0.6); chariot.add(eunuch);
+        const scroll = place(M(G.cyl, 0xf6ead0, { line: 0.0012 }), 0.25, -0.75, 0.25, 0.05, 0.45, 0.05); scroll.rotation.z = Math.PI / 2; chariot.add(scroll);
+        const philip = person(0x5bbf6a, 0xe7b48a, 0xf2efe6); setS(philip, 0.62); g.add(philip);
+        const pool = place(M(G.cyl, 0x4fb3ff), 1.6, -2.0, 1.0, 0.85, 0.05, 0.55); g.add(pool);
+        const drops = [];
+        for (let i = 0; i < 10; i++) { const d = place(M(G.ball, 0x7fc4ff, { line: 0.001 }), 0, 0, 0, 0.07); d.userData.a = (i / 10) * Math.PI * 2; g.add(d); drops.push(d); }
+        Object.assign(g.userData, { chariot, eunuch, philip, pool, drops });
+        return g;
+      },
+      update(g, u) {
+        const { chariot, eunuch, philip, pool, drops } = g.userData;
+        chariot.position.x = lerp(-4.0, -0.9, easeOut(seg(u, 0, 1.6)));
+        chariot.position.y = u < 1.6 ? Math.abs(Math.sin(u * 12)) * 0.04 : 0;
+        const run = seg(u, 0.7, 2.0);
+        philip.position.set(lerp(3.5, 0.75, easeOut(run)), -2.0 + (run > 0 && run < 1 ? Math.abs(Math.sin(u * 14)) * 0.15 : 0), 0.6);
+        philip.rotation.y = -0.6;
+        setS(pool, pop(u, 3.2));
+        pool.scale.y = 0.05;
+        const walk = ease(seg(u, 3.5, 4.3));
+        if (walk > 0) {
+          eunuch.position.set(lerp(-0.15, 1.6 - chariot.position.x - 0.2, walk), lerp(-1.55, -2.1, walk), lerp(0, 1.0, walk));
+          philip.position.x = lerp(0.75, 1.95, walk); philip.position.z = lerp(0.6, 1.0, walk); philip.position.y = lerp(-2.0, -2.1, walk);
+        } else eunuch.position.set(-0.15, -1.55, 0);
+        drops.forEach((d, i) => {
+          const k = seg(u, 4.4 + (i % 3) * 0.08, 5.1 + (i % 3) * 0.08);
+          d.visible = k > 0 && k < 1;
+          d.position.set(1.6 + Math.cos(d.userData.a) * k * 0.9, -1.9 + Math.sin(k * Math.PI) * 0.9, 1.0 + Math.sin(d.userData.a) * k * 0.5);
+        });
+      },
+      cam: () => fit(0.0, 4.2, 0.3, 0.9),
+      caps: [
+        { at: 0.2, tag: "8장 · 사마리아와 광야 길", title: "빌립과<br>에디오피아 내시" },
+        { at: 0.5, body: "빌립은 사마리아에 이어 광야 길에서<br>이사야서를 읽던 <b>에디오피아 내시</b>를 만납니다" },
+        { at: 3.2, body: "예수를 전해 들은 내시는 물을 보자 세례를 받고<br><b>기뻐하며</b> 길을 갔습니다" },
+        { at: 0.5, verse: "읽는 것을 깨닫느냐 · 행 8:30" },
+      ],
+    });
+
+    // 6. Saul on the Damascus road (ch. 9)
+    S({
+      name: "9장 사울", dur: 6.5,
+      bg: (u) => { const f = seg(u, 1.1, 1.3) * (1 - seg(u, 1.8, 2.6)); return [mixHex("#ff9a6b", "#ffffff", f), mixHex("#ffd8a8", "#fffbe6", f), 0.25 + 0.6 * f]; },
+      build() {
+        const g = new THREE.Group();
+        g.add(place(M(G.box, 0xe0c38a), 0, -2.1, 0, 9, 0.14, 1.8));
+        const city = new THREE.Group(); place(city, 1.6, -2.05, -2.5); g.add(city);
+        [[0, 0.9], [0.55, 1.4], [1.1, 0.8], [-0.5, 1.1]].forEach(([x, h]) => { city.add(place(M(G.box, 0xe8dcc0), x, h / 2, 0, 0.5, h, 0.5)); city.add(place(M(G.ball, 0xd9a441, { line: 0.0012 }), x, h, 0, 0.2, 0.2, 0.2)); });
+        const saul = person(0x6b4226, 0xe7b48a, 0x2a1a12); setS(saul, 0.7); g.add(saul);
+        const mates = [0, 1].map((i) => { const p = person(ROBES[i + 5], 0xe7b48a, 0xf2efe6); setS(p, 0.62); g.add(p); return p; });
+        const beam = place(new THREE.Mesh(G.cone, flat(0xffffff, 0.7)), -0.4, 1.0, 0.4, 1.4, 6.5, 1.4); g.add(beam);
+        const flakes = [];
+        for (let i = 0; i < 6; i++) { const f = place(new THREE.Mesh(G.box, flat(0xffffff)), 0, 0, 0, 0.07, 0.04, 0.01); g.add(f); flakes.push(f); }
+        Object.assign(g.userData, { saul, mates, beam, flakes });
+        return g;
+      },
+      update(g, u) {
+        const { saul, mates, beam, flakes } = g.userData;
+        const walk = seg(u, 0, 1.2), fall = ease(seg(u, 1.4, 1.8)), rise = ease(seg(u, 3.8, 4.3));
+        saul.position.set(lerp(-2.2, -0.4, easeOut(walk)), -2.0 + (walk < 1 ? Math.abs(Math.sin(u * 10)) * 0.08 : 0) + fall * (1 - rise) * 0.15, 0.5);
+        saul.rotation.set(0, 0.6 * (1 - fall), (-Math.PI / 2) * fall * (1 - rise));
+        mates.forEach((p, i) => { p.position.set(lerp(-3.0, -1.4, easeOut(walk)) - i * 0.6, -2.0, -0.2 - i * 0.2); p.rotation.y = lerp(0.6, -0.4, ease(seg(u, 1.5, 2.0))); });
+        beam.scale.set(Math.max(1e-4, 1.4 * ease(seg(u, 1.0, 1.3)) * (1 - ease(seg(u, 3.2, 3.8)))), 6.5, Math.max(1e-4, 1.4 * ease(seg(u, 1.0, 1.3)) * (1 - ease(seg(u, 3.2, 3.8)))));
+        flakes.forEach((f, i) => {
+          const k = seg(u, 4.6 + i * 0.1, 5.4 + i * 0.1);
+          f.visible = k > 0 && k < 1;
+          f.position.set(saul.position.x + (i % 2 ? 0.12 : -0.12) + k * (i - 2.5) * 0.08, -1.05 - k * 0.9, 0.85);
+          f.rotation.z = k * 6 + i;
+        });
+      },
+      cam: () => fit(0.0, 4.3, -0.4, 0.9),
+      caps: [
+        { at: 0.2, tag: "9장 · 다메섹 도상", title: "박해자 사울이<br>바뀌다" },
+        { at: 0.5, body: "교회를 박해하러 가던 사울에게<br>하늘에서 <b>빛</b>이 비췹니다" },
+        { at: 1.6, verse: "사울아 사울아 네가 어찌하여 나를 박해하느냐 · 행 9:4" },
+        { at: 4.4, body: "사흘 뒤 눈에서 비늘 같은 것이 벗어지고<br>박해자는 <b>복음 전도자 바울</b>이 됩니다" },
+      ],
+    });
+
+    // 7. Peter and Cornelius; Antioch (ch. 10–12)
+    S({
+      name: "10–11장 이방인", dur: 7,
+      bg: (u) => { const k = ease(seg(u, 5.0, 5.6)); return [mixHex("#9fd8ff", "#ffb36b", k), mixHex("#effaff", "#ffe6b8", k), 0.35]; },
+      build() {
+        const g = new THREE.Group();
+        g.add(place(M(G.box, 0xe8dcc0), 0, -2.4, 0, 4.4, 0.6, 2.2));
+        const peter = person(0x3d7be0, 0xe7b48a, 0xf2efe6); place(peter, -1.1, -2.1, 0.5, 0.68); g.add(peter);
+        const sheet = new THREE.Group(); g.add(sheet);
+        sheet.add(place(M(G.box, 0xfffaf0), 0, 0, 0, 2.0, 0.05, 1.2));
+        for (const [x, z] of [[-1, -0.6], [1, -0.6], [-1, 0.6], [1, 0.6]]) { const r = place(M(G.cyl, 0xb59b6c, { line: 0 }), x * 0.98, 1.5, z * 0.98, 0.015, 3.0, 0.015); sheet.add(r); }
+        sheet.add(place(M(G.ball, 0xffa3b5), -0.5, 0.18, 0, 0.24, 0.18, 0.18));
+        sheet.add(place(M(G.cyl, 0xff8fa3, { line: 0.0012 }), -0.27, 0.18, 0, 0.07, 0.06, 0.07)).children.at(-1).rotation.z = Math.PI / 2;
+        sheet.add(place(M(G.cone, 0xffffff), 0.15, 0.25, 0.1, 0.12, 0.38, 0.1));
+        sheet.add(place(M(new THREE.TorusGeometry(0.18, 0.05, 8, 20, 4), 0x5bbf6a), 0.6, 0.08, 0.15, 1)).children.at(-1).rotation.x = Math.PI / 2;
+        const fam = [0xc0392b, 0x7a64d8, 0xf2a03d].map((c, i) => {
+          const p = person(c, 0xf1c49a, i ? 0x6b4528 : null); place(p, 0.35 + i * 0.6, -2.1, 0.3 - i * 0.25, i ? 0.6 : 0.7); g.add(p);
+          if (!i) { p.add(place(M(G.ball, 0x9aa0a8, { line: 0.0012 }), 0, 1.4, 0, 0.3, 0.22, 0.3)); p.add(place(M(G.box, 0xe0322b, { line: 0.0012 }), 0, 1.66, 0, 0.06, 0.16, 0.36)); }
+          const f = flame(1); f.position.y = 1.95; p.add(f); p.userData.f = f; return p;
+        });
+        Object.assign(g.userData, { peter, sheet, fam });
+        return g;
+      },
+      update(g, u) {
+        const { peter, sheet, fam } = g.userData;
+        const down = back(seg(u, 0.3, 1.2)), up = ease(seg(u, 2.4, 3.0));
+        sheet.position.set(0.3, lerp(4.5, 0.4, down) + up * 5, 0); sheet.rotation.z = Math.sin(u * 2) * 0.05;
+        const kneel = 1 - ease(seg(u, 3.0, 3.4));
+        peter.scale.set(0.68, Math.max(1e-4, 0.68 * lerp(1, 0.66, kneel)), 0.68);
+        peter.position.x = lerp(-1.1, -0.55, ease(seg(u, 3.4, 4.0)));
+        peter.rotation.y = lerp(0.3, 0.8, ease(seg(u, 3.4, 4.0)));
+        fam.forEach((p, i) => { setS(p, (i ? 0.6 : 0.7) * pop(u, 3.3 + i * 0.12)); flicker(p.userData.f, u, i, pop(u, 4.3 + i * 0.1, 0.35)); });
+      },
+      cam: () => fit(0.3, 4.9, 0.2),
+      overlay: (u) => (u > 5.0 ? [[new THREE.Vector3(0.3, 2.1, 0), "안디옥 · <b style=\"color:#e0452b\">그리스도인</b>", pop(u, 5.0)]] : []),
+      caps: [
+        { at: 0.2, tag: "10장 · 베드로의 환상", title: "깨끗하지 않은<br>사람은 없다" },
+        { at: 0.5, body: "하늘에서 내려온 보자기 환상으로<br>하나님은 베드로의 생각을 바꾸십니다" },
+        { at: 3.3, tag: "10–11장 · 고넬료", title: "이방인에게도<br>성령을" },
+        { at: 3.4, body: "로마 백부장 <b>고넬료</b>의 집에도 성령이 임하자<br>교회는 이방인도 받아들입니다" },
+        { at: 5.0, body: "안디옥 교회에서 제자들이<br>처음으로 <b>그리스도인</b>이라 불렸습니다" },
+        { at: 5.0, verse: "제자들이 안디옥에서 비로소 그리스도인이라 일컬음을 받게 되었더라 · 행 11:26" },
+      ],
+    });
+
+    // ---------- the map (ch. 13–28) ----------
+    const LON0 = 29.5, LAT0 = 36.5, SX = 0.35, SY = 0.43;
+    const P = (lon, lat, z = 0) => new THREE.Vector3((lon - LON0) * SX, (lat - LAT0) * SY, z);
+    const LANDS = [
+      [[8, 52], [8, 44], [10, 44], [12, 42], [13.5, 41.2], [15.6, 40], [15.7, 38], [16.2, 38], [17, 39], [18.5, 40.2], [17, 41], [16, 41.6], [14, 42.6], [12.4, 44.4], [13, 45.6], [14, 52]],
+      [[12.4, 38.1], [15.6, 38.3], [15.1, 36.7], [12.6, 37.6]],
+      [[14, 52], [14, 45], [15, 44.2], [17, 43], [19, 42], [19.5, 40.5], [21, 39], [21.3, 37.8], [22, 36.6], [22.8, 36.4], [23.3, 37.5], [23.1, 38.2], [24.2, 38.2], [22.9, 39.4], [22.9, 40.4], [24.5, 40.9], [26, 40.8], [26.5, 41.5], [29, 41.2], [29, 52]],
+      [[26.2, 40.1], [26.8, 39], [27.2, 37.8], [27.5, 37], [28.5, 36.6], [30.5, 36.5], [32, 36.1], [34, 36.3], [35.5, 36.6], [36.2, 36.6], [36, 35.5], [35.9, 34.6], [35.5, 33.8], [35.1, 33], [34.9, 32.4], [34.5, 31.5], [34.2, 31.3], [40, 31], [40, 52], [29, 52], [29, 41.2], [31, 41.2], [29, 41.2], [26.5, 40.6]],
+      [[6, 37], [11, 37], [11, 35], [10.5, 34], [11.5, 33], [15, 32.3], [19, 30.3], [20, 31], [20, 32.3], [22, 32.8], [25, 31.8], [29, 30.9], [31, 31.5], [32.5, 31.1], [34.2, 31.3], [40, 31], [40, 20], [6, 20]],
+      [[32.3, 35.1], [32.9, 35.4], [34.6, 35.7], [34, 35], [33, 34.6]],
+      [[23.5, 35.4], [26.3, 35.3], [26, 35], [24, 35.2]],
+      [[14.2, 36.1], [14.6, 35.9], [14.4, 35.8]],
+    ];
+    const CITY = {
+      예루살렘: [35.2, 31.8], 안디옥: [36.2, 36.2], 다소: [34.9, 36.9], 구브로: [33.2, 35.1], 루스드라: [32.4, 37.6], 이고니온: [32.5, 37.9], 버가: [30.8, 36.9],
+      에베소: [27.3, 37.9], 드로아: [26.2, 39.7], 빌립보: [24.3, 41.0], 데살로니가: [22.9, 40.6], 아덴: [23.7, 38.0], 고린도: [22.9, 37.9], 가이사랴: [34.9, 32.5],
+      밀레도: [27.3, 37.5], 로마: [12.5, 41.9], 멜리데: [14.4, 35.9], 그레데: [24.8, 35.0], 무라: [30.0, 36.3], 보디올: [14.1, 40.8], 수라구사: [15.3, 37.1],
+    };
+    const landGeos = LANDS.map((pts) => { const sh = new THREE.Shape(pts.map(([lo, la]) => { const v = P(lo, la); return new THREE.Vector2(v.x, v.y); })); return new THREE.ExtrudeGeometry(sh, { depth: 0.08, bevelEnabled: false }); });
+    function buildMap(g, only) {
+      g.userData.sea = place(M(G.box, 0x6ec6ff, { line: 0, unique: true }), -2.3, 0.2, -0.06, 15, 14, 0.04); g.add(g.userData.sea);
+      landGeos.forEach((geo) => g.add(M(geo, 0xf2dca0, { line: 0.0011 })));
+      const pins = {};
+      for (const [n, [lo, la]] of Object.entries(CITY)) { if (!only.includes(n)) continue; const p = place(M(G.ball, 0x1a1420, { mat: flat(0xfffaf0), line: 0.0014 }), ...P(lo, la, 0.12).toArray(), 0.06); g.add(p); pins[n] = p; }
+      return pins;
+    }
+    function route(g, names, color, z) {
+      const pts = names.map((n) => (Array.isArray(n) ? P(n[0], n[1], z) : P(...CITY[n], z)));
+      const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+      const seg = Math.max(60, names.length * 24);
+      const tube = M(new THREE.TubeGeometry(curve, seg, 0.035, 6), color, { line: 0.001 });
+      tube.userData = { curve, per: 6 * 6, seg }; g.add(tube);
+      return tube;
+    }
+    function drawRoute(t, k) {
+      const n = Math.floor(k * t.userData.seg) * t.userData.per;
+      t.geometry.setDrawRange(0, n); t.children[0].geometry.setDrawRange(0, n); t.visible = n > 0;
+    }
+    function ship() {
+      const s = new THREE.Group();
+      s.add(place(M(G.box, 0x8a5a3c, { line: 0.0016 }), 0, 0, 0, 0.42, 0.1, 0.1));
+      s.add(place(M(G.cyl, 0x6b4528, { line: 0.001 }), 0, 0.2, 0, 0.015, 0.36, 0.015));
+      s.add(place(M(G.box, 0xfffaf0, { line: 0.0014 }), 0.02, 0.24, 0.03, 0.22, 0.24, 0.02));
+      return s;
+    }
+    const cityLabels = (u, list) => list.map(([n, at]) => { const v = P(...CITY[n], 0.2); v.y += 0.2; return [v, n, pop(u, at, 0.3), "sm"]; });
+
+    // 8. three missionary journeys (ch. 13–20)
+    const J = [
+      ["안디옥", [35.9, 36.1], "구브로", [32.4, 34.8], "버가", [31.2, 38.3], "이고니온", "루스드라", [33.3, 37.4], "루스드라", [30.7, 36.9], [35.6, 36.3], "안디옥"],
+      ["안디옥", "다소", "루스드라", [30.5, 38.8], "드로아", "빌립보", "데살로니가", "아덴", "고린도", "에베소", "가이사랴", "예루살렘", "안디옥"],
+      ["안디옥", "다소", "루스드라", [30.5, 38.5], "에베소", "드로아", "빌립보", "고린도", "빌립보", "드로아", "밀레도", [30.5, 35.8], "가이사랴", "예루살렘"],
+    ];
+    const JCOL = [0xe0452b, 0x3d7be0, 0x2e9c8f], JT = [[0.5, 2.9], [3.1, 5.9], [6.1, 8.7]];
+    S({
+      name: "13–20장 선교여행", dur: 9,
+      bg: () => ["#6ec6ff", "#6ec6ff", 0],
+      build() {
+        const g = new THREE.Group();
+        buildMap(g, ["안디옥", "예루살렘", "구브로", "루스드라", "드로아", "빌립보", "아덴", "고린도", "에베소", "다소", "데살로니가", "이고니온", "가이사랴", "밀레도"]);
+        const routes = J.map((names, i) => route(g, names, JCOL[i], 0.14 + i * 0.03));
+        const boat = ship(); g.add(boat); setS(boat, 0.85);
+        Object.assign(g.userData, { routes, boat });
+        return g;
+      },
+      update(g, u) {
+        const { routes, boat } = g.userData;
+        let head = null;
+        routes.forEach((t, i) => { const [a, b] = JT[i], k = ease(seg(u, a, b)); drawRoute(t, k); if (u >= a && u <= b + 0.15) head = t.userData.curve.getPointAt(Math.min(1, k)); });
+        boat.visible = !!head;
+        if (head) { boat.position.copy(head); boat.position.z += 0.1; boat.position.y += 0.08; boat.rotation.z = Math.sin(u * 6) * 0.12; }
+      },
+      cam: (u) => fit(0.15, 4.7, lerp(0.9, 0.1, ease(seg(u, 2.0, 5.0))), 0.4),
+      overlay: (u) => cityLabels(u, [["안디옥", 0.4], ["예루살렘", 0.4], ["구브로", 0.9], ["루스드라", 1.8], ["드로아", 4.0], ["빌립보", 4.3], ["아덴", 4.8], ["고린도", 5.0], ["에베소", 5.2]]),
+      caps: [
+        { at: 0.2, tag: "13–20장 · 바울의 선교 여행", title: "세 번의<br>선교 여행" },
+        { at: 0.5, body: "<b style='color:#e0452b'>1차</b> · 바나바와 함께 구브로와 갈라디아로<br>(13–14장) → 예루살렘 회의(15장)" },
+        { at: 3.1, body: "<b style='color:#3d7be0'>2차</b> · ‘마게도냐로 건너와 우리를 도우라’<br>빌립보 · 아덴 · 고린도 (16–18장)" },
+        { at: 6.1, body: "<b style='color:#2e9c8f'>3차</b> · 에베소에서 3년, 세운 교회들을<br>다시 찾아 굳게 합니다 (19–20장)" },
+      ],
+    });
+
+    // 9. to Rome (ch. 21–28)
+    const ROME = ["예루살렘", "가이사랴", [35.3, 33.6], [33.0, 35.9], "무라", [27.5, 35.8], "그레데", [20, 35.4], "멜리데", "수라구사", [15.6, 38.1], "보디올", "로마"];
+    S({
+      name: "21–28장 로마", dur: 8.5,
+      bg: (u) => { const k = ease(seg(u, 3.3, 3.7)) * (1 - ease(seg(u, 5.1, 5.6))); return [mixHex("#6ec6ff", "#2a3557", k), mixHex("#6ec6ff", "#2a3557", k), 0]; },
+      build() {
+        const g = new THREE.Group();
+        buildMap(g, ["예루살렘", "가이사랴", "무라", "그레데", "멜리데", "수라구사", "보디올", "로마"]);
+        const r = route(g, ROME, 0xc05bd0, 0.15);
+        const boat = ship(); g.add(boat);
+        const chain = new THREE.Group(); place(chain, ...P(35.2, 31.8, 0.35).toArray()); g.add(chain);
+        for (let i = 0; i < 3; i++) chain.add(place(M(new THREE.TorusGeometry(0.09, 0.03, 6, 16), 0x9aa0a8, { line: 0.001 }), i * 0.13 - 0.13, 0, 0, 1)).children.at(-1).rotation.y = i % 2 ? Math.PI / 2 : 0;
+        const bolts = [];
+        for (let i = 0; i < 3; i++) {
+          const s = new THREE.Shape([[0, 0], [0.18, 0], [0.06, -0.3], [0.22, -0.3], [-0.06, -0.75], [0.02, -0.4], [-0.12, -0.4]].map(([x, y]) => new THREE.Vector2(x, y)));
+          const b = M(new THREE.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: false }), 0xffe15a, { mat: flat(0xffe15a), line: 0.0014 });
+          place(b, ...P(22 - i * 2.5, 36.8 + (i % 2) * 0.6, 0.4).toArray(), 1.1); g.add(b); bolts.push(b);
+        }
+        const star = place(new THREE.Mesh(G.star, flat(0xffe15a)), ...P(12.5, 41.9, 0.4).toArray(), 0.2); g.add(star);
+        Object.assign(g.userData, { r, boat, chain, bolts, star });
+        return g;
+      },
+      update(g, u) {
+        const { r, boat, chain, bolts, star } = g.userData;
+        const k = ease(seg(u, 1.4, 6.6));
+        drawRoute(r, k);
+        const head = r.userData.curve.getPointAt(k);
+        boat.position.set(head.x, head.y + 0.09, head.z + 0.1);
+        const storm = u > 3.5 && u < 5.3;
+        g.userData.sea.material.color.set(mixHex("#6ec6ff", "#2a4a7a", ease(seg(u, 3.3, 3.7)) * (1 - ease(seg(u, 5.1, 5.6)))));
+        boat.rotation.z = Math.sin(u * (storm ? 14 : 6)) * (storm ? 0.45 : 0.12);
+        boat.visible = u > 1.3; setS(boat, 0.85 * pop(u, 1.3));
+        setS(chain, pop(u, 0.3) * (1 - seg(u, 1.6, 1.9)));
+        bolts.forEach((b, i) => { b.visible = storm && Math.floor(u * 6 + i * 2) % 3 === 0; });
+        setS(star, 0.22 * pop(u, 6.6) * (0.9 + 0.1 * Math.sin(u * 7))); star.rotation.z = u;
+      },
+      cam: (u) => {
+        const lon = lerp(30.5, 17.0, ease(seg(u, 1.3, 6.8)));
+        return fit(0.15, 4.9, (lon - LON0) * SX, 0.4);
+      },
+      overlay: (u) => cityLabels(u, [["예루살렘", 0.3], ["가이사랴", 1.0], ["그레데", 3.2], ["멜리데", 4.9], ["로마", 6.5]]),
+      caps: [
+        { at: 0.2, tag: "21–28장 · 로마로", title: "갇힌 몸으로<br>로마까지" },
+        { at: 0.4, body: "예루살렘에서 체포된 바울은 가이사랴에서<br>2년을 갇혀 있다가 <b>황제에게 상소</b>합니다" },
+        { at: 3.5, body: "14일 동안의 폭풍과 난파, 그러나<br>배에 탄 <b>276명 모두</b> 멜리데섬에 살아 닿습니다" },
+        { at: 6.4, body: "로마의 셋집에서 2년 동안<br>찾아오는 모든 사람에게 복음을 전합니다" },
+        { at: 6.4, verse: "담대하게 거침없이 하나님의 나라를 전파하더라 · 행 28:31" },
+      ],
+    });
+
+    // 10. summary — Acts 1:8 as three rings
+    const RINGS = [["예루살렘", "1–7장", 0xe0452b, 0.95], ["유대 · 사마리아", "8–12장", 0xf2a03d, 1.75], ["땅끝", "13–28장", 0x3d7be0, 2.55]];
+    S({
+      name: "정리", dur: 8,
+      bg: () => ["#bfe7ff", "#fff1c9", 0.35],
+      build() {
+        const g = new THREE.Group();
+        const rings = RINGS.map(([, , c, r], i) => { const m = M(G.cyl, c); place(m, 0, -0.2 - i * 0.12, 0, r, 0.18, r); g.add(m); return m; });
+        rings.reverse().forEach((m) => g.add(m));
+        const fl = flame(2.2); place(fl, 0, 0.35, 0); g.add(fl);
+        const people = [];
+        for (let i = 0; i < 18; i++) { const p = person(ROBES[i % 12], hash(i) > 0.5 ? 0xf1c49a : 0xc98d5e, i % 3 ? null : 0xf2efe6); const a = (i / 18) * Math.PI * 2, r = i < 6 ? 0.65 : i < 12 ? 1.4 : 2.2; place(p, Math.cos(a + i) * r, 0, Math.sin(a + i) * r, 0.26); g.add(p); p.userData.i = i; people.push(p); }
+        Object.assign(g.userData, { rings: rings.reverse(), fl, people });
+        return g;
+      },
+      update(g, u) {
+        const { rings, fl, people } = g.userData;
+        rings.forEach((m, i) => { const r = RINGS[i][3], k = back(seg(u, 0.4 + i * 0.8, 1.0 + i * 0.8)); m.scale.set(Math.max(1e-4, r * k), 0.18, Math.max(1e-4, r * k)); });
+        flicker(fl, u, 0, pop(u, 0.2));
+        people.forEach((p) => { const i = p.userData.i, ring = Math.floor(i / 6); setS(p, 0.26 * pop(u, 1.1 + ring * 0.8 + (i % 6) * 0.05, 0.3)); p.position.y = -0.1 - ring * 0.12 + 0.09; });
+      },
+      cam: () => [[0, 6.6, 11.2], [0, -0.55, 0]],
+      overlay(u) {
+        return RINGS.map(([n, ch, , r], i) => [new THREE.Vector3(0, -0.2 - i * 0.12, r - 0.25), `${n} <small>${ch}</small>`, pop(u, 0.7 + i * 0.8, 0.35)]);
+      },
+      caps: [
+        { at: 0.2, tag: "한눈에 정리 · 행 1:8", title: "예루살렘에서<br>땅끝까지" },
+        { at: 3.4, body: "<b>성령</b>의 능력으로 작은 무리가<br>온 세상을 향해 퍼져 나갑니다" },
+        { at: 5.4, body: "사도행전은 28장에서 끝나지만<br>이야기는 <b>지금도 이어지고</b> 있습니다" },
+        { at: 5.4, verse: "오직 성령이 너희에게 임하시면 너희가 권능을 받고 · 행 1:8" },
+      ],
+    });
+
+    // timeline
+    let acc = 0;
+    for (const s of SCENES) { s.a = acc; acc += s.dur; s.b = acc; }
+    const DURATION = acc;
+
+    // build every scene once, show one at a time
+    for (const s of SCENES) { s.group = s.build(); s.group.visible = false; scene.add(s.group); }
+    let current = SCENES[0];
+
+    // ---------- overlay (captions, labels, background) ----------
+    const $ = (id) => document.getElementById(id);
+    const el = { bg: $("bg"), rays: $("rays"), tag: $("tag"), title: $("title"), body: $("body"), verse: $("verse"), labels: $("labels"), legend: $("legend"), wipe: $("wipe"), frame: $("frame") };
+    const lastText = {};
+    function setCap(name, html, k) {
+      const e = el[name];
+      if (lastText[name] !== html) { e.innerHTML = html || ""; lastText[name] = html; }
+      e.classList.toggle("blank", !html);
+      const s = 0.6 + 0.4 * back(k);
+      e.style.opacity = clamp(k * 3);
+      e.style.transform = `translateY(${(1 - easeOut(clamp(k))) * 18}px) scale(${s})`;
+    }
+    function captions(sc, u) {
+      for (const f of ["tag", "title", "body", "verse"]) {
+        let hit = null;
+        for (const c of sc.caps) if (c[f] !== undefined && c.at <= u) hit = c;
+        setCap(f, hit ? hit[f] : "", hit ? seg(u, hit.at, hit.at + 0.45) : 0);
+      }
+    }
+    const v3 = new THREE.Vector3();
+    function labels(sc, u) {
+      const list = sc.overlay ? sc.overlay(u) : [];
+      while (el.labels.children.length < list.length) { const d = document.createElement("div"); el.labels.appendChild(d); }
+      [...el.labels.children].forEach((d, i) => {
+        const it = list[i];
+        if (!it) { d.style.display = "none"; return; }
+        const [p, html, k] = it;
+        v3.copy(p).project(camera);
+        d.style.display = k > 0 ? "" : "none";
+        if (d.innerHTML !== html) d.innerHTML = html;
+        d.className = "lbl" + (it[3] ? " " + it[3] : "");
+        d.style.left = ((v3.x + 1) / 2) * 100 + "%"; d.style.top = ((1 - v3.y) / 2) * 100 + "%";
+        d.style.transform = `translate(-50%, -50%) scale(${Math.max(0.001, k)})`;
+      });
+      const leg = sc.legend ? sc.legend(u) : [];
+      if (el.legend.dataset.scene !== sc.name) { el.legend.dataset.scene = sc.name; el.legend.innerHTML = leg.map(([t, c]) => `<span><i style="background:${c}"></i>${t}</span>`).join(""); }
+      el.legend.style.top = sc.legendTop || "75.5%";
+      [...el.legend.children].forEach((d, i) => { const k = leg[i][2]; d.style.opacity = clamp(k * 2); d.style.transform = `scale(${0.4 + 0.6 * k})`; });
+    }
+
+    // ---------- render one frame from t alone ----------
+    function renderAt(t) {
+      t = clamp(t, 0, DURATION - 1e-4);
+      const sc = SCENES.find((s) => t >= s.a && t < s.b) || SCENES[SCENES.length - 1];
+      if (sc !== current) { current.group.visible = false; current = sc; }
+      sc.group.visible = true;
+      const u = t - sc.a;
+      const uq = ON_TWOS ? Math.floor(u * 12 + 1e-6) / 12 : u; // characters move on twos
+      sc.update(sc.group, uq, u);
+      const [pos, look] = sc.cam(u);
+      camera.position.set(...pos); camera.lookAt(...look); camera.updateMatrixWorld();
+
+      const [c1, c2, rays] = sc.bg(uq);
+      el.bg.style.background = `linear-gradient(${c1}, ${c2})`;
+      el.rays.style.opacity = rays;
+      el.rays.style.transform = `rotate(${uq * 6}deg)`;
+
+      captions(sc, u);
+      labels(sc, uq);
+
+      // striped wipe across each cut: fully covering exactly at the cut
+      let w = 0;
+      for (const s of SCENES) if (s.a > 0 && Math.abs(t - s.a) < 0.32) w = (t - s.a + 0.32) / 0.64;
+      el.wipe.style.left = w > 0 ? `${lerp(-240, 140, w)}%` : "-300%";
+
+      renderer.render(scene, camera);
+    }
+    window.renderAt = renderAt;
+    window.DURATION = DURATION;
+    window.ready = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+      for (const s of SCENES) renderAt(s.a + 0.5); // compile every material once
+      renderAt(0);
+    });
+
+    // ---------- playback and the time bar ----------
+    const fixed = params.has("t") ? Number(params.get("t")) : null;
+    let playing = fixed === null, clockT = fixed ?? 0, last = null, scrubbing = false;
+    const bar = $("bar"), track = $("track"), knob = $("knob"), timeEl = $("time"), playBtn = $("playBtn"), playIcon = $("playIcon"), sceneName = $("sceneName");
+    if (params.get("ui") === "0") { bar.style.display = "none"; sceneName.style.display = "none"; }
+    track.setAttribute("aria-valuemax", DURATION.toFixed(1));
+    $("segs").innerHTML = SCENES.map((s) => `<div class="seg" style="flex:${s.dur}" title="${s.name}"><i></i></div>`).join("");
+    const segEls = [...document.querySelectorAll(".seg")];
+    function updateBar(t) {
+      timeEl.textContent = `${t.toFixed(1).padStart(4, "0")} / ${DURATION.toFixed(0)}s`;
+      track.setAttribute("aria-valuenow", t.toFixed(1));
+      SCENES.forEach((s, i) => { segEls[i].querySelector("i").style.width = `${clamp((t - s.a) / s.dur) * 100}%`; segEls[i].classList.toggle("on", t >= s.a && t < s.b); });
+      const r = track.getBoundingClientRect();
+      knob.style.left = `${(t / DURATION) * r.width}px`;
+      sceneName.textContent = current.name;
+    }
+    function setPlaying(v) {
+      playing = v;
+      playBtn.setAttribute("aria-label", v ? "Pause" : "Play");
+      playIcon.innerHTML = v ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>' : '<path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/>';
+      wake();
+    }
+    function seek(t) { clockT = clamp(t, 0, DURATION); renderAt(clockT); updateBar(clockT); }
+    const timeFromX = (x) => { const r = track.getBoundingClientRect(); return clamp((x - r.left) / r.width) * DURATION; };
+    let resume = false;
+    track.addEventListener("pointerdown", (ev) => { track.setPointerCapture(ev.pointerId); scrubbing = true; resume = playing; playing = false; seek(timeFromX(ev.clientX)); });
+    track.addEventListener("pointermove", (ev) => { if (scrubbing) seek(timeFromX(ev.clientX)); });
+    const endScrub = () => { if (!scrubbing) return; scrubbing = false; setPlaying(resume); };
+    track.addEventListener("pointerup", endScrub); track.addEventListener("pointercancel", endScrub);
+    const jump = (dir) => { const i = SCENES.indexOf(current) + dir; setPlaying(false); seek(SCENES[(i + SCENES.length) % SCENES.length].a + (dir ? 0.01 : 0)); };
+    track.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") { ev.preventDefault(); setPlaying(false); seek(clockT + (ev.shiftKey ? 1 : 1 / 30)); }
+      if (ev.key === "ArrowLeft") { ev.preventDefault(); setPlaying(false); seek(clockT - (ev.shiftKey ? 1 : 1 / 30)); }
+    });
+    playBtn.addEventListener("click", () => setPlaying(!playing));
+    canvas.addEventListener("click", () => setPlaying(!playing));
+    addEventListener("keydown", (ev) => {
+      if (ev.target === track) return;
+      if (ev.code === "Space") { ev.preventDefault(); setPlaying(!playing); }
+      if (ev.code === "ArrowRight") jump(1);
+      if (ev.code === "ArrowLeft") jump(-1);
+    });
+    let idle;
+    function wake() { bar.classList.remove("hide"); clearTimeout(idle); idle = setTimeout(() => { if (playing && !scrubbing) bar.classList.add("hide"); }, 2500); }
+    addEventListener("pointermove", wake); addEventListener("pointerdown", wake);
+
+    window.ready.then(() => {
+      updateBar(clockT);
+      if (fixed !== null) { setPlaying(false); seek(fixed); return; }
+      wake();
+      const tick = (now) => {
+        if (last !== null && playing) clockT = (clockT + (now - last) / 1000) % DURATION;
+        last = now;
+        if (playing) { renderAt(clockT); updateBar(clockT); }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>
