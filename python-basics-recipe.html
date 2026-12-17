@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>파이썬 기초 레시피 · 레몬에이드.py</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&family=JetBrains+Mono:wght@800&family=Jua&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; height: 100%; background: #f6f3ec; overflow: hidden; font-family: Jua, sans-serif; }
+    /* the 1920x1080 frame, letterboxed to fit any window */
+    #frame { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(100vw, calc(100vh * 16 / 9)); aspect-ratio: 16 / 9; }
+    #stage { width: 100%; height: 100%; display: block; background: #f6f3ec; cursor: pointer; }
+
+    /* time bar: a hand-drawn card, never part of the rendered frame */
+    .bar { position: absolute; left: 50%; bottom: 2.4%; transform: translateX(-50%); width: min(80%, 1000px); box-sizing: border-box;
+      display: flex; align-items: center; gap: 14px; padding: 8px 16px 8px 8px; border-radius: 18px;
+      background: #fffdf8; border: 3px solid #2b2a33; box-shadow: 6px 6px 0 #f3b0ab; color: #2b2a33; user-select: none; -webkit-user-select: none; }
+    .bar.hide { display: none; }
+    .bar button { flex: none; width: 42px; height: 42px; border-radius: 50%; border: 3px solid #2b2a33; background: #ef6f6c; color: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; }
+    .bar button svg { width: 16px; height: 16px; }
+    .bar button.pulse { animation: none; }
+    .track { position: relative; flex: 1; height: 26px; cursor: pointer; touch-action: none; }
+    .rail { position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px; background: #dcd6ca; }
+    .fill { position: absolute; left: 0; top: 11px; height: 4px; border-radius: 2px; background: #ef6f6c; width: 0; }
+    .dot { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fffdf8; border: 2.5px solid #2b2a33; box-sizing: border-box; }
+    .dot.on { background: #ef6f6c; }
+    .knob { position: absolute; top: 1px; width: 6px; height: 24px; margin-left: -3px; border-radius: 3px; background: #2b2a33; pointer-events: none; }
+    .time { flex: none; font: 800 15px/1 "JetBrains Mono", ui-monospace, monospace; min-width: 112px; text-align: right; font-variant-numeric: tabular-nums; }
+    @media (max-width: 640px), (max-height: 500px) {
+      #frame { transform: none; left: 0; top: 0; right: 0; bottom: 0; margin: auto; width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16)); aspect-ratio: auto; }
+      .bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(4px, env(safe-area-inset-bottom)); width: calc(100% - 16px); max-width: 560px; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 10px; border-width: 2px; box-shadow: 3px 3px 0 #f3b0ab; }
+      .bar button { width: 22px; height: 22px; border-width: 2px; }
+      .bar button svg { width: 9px; height: 9px; }
+      .track { height: 14px; } .rail, .fill { top: 5px; height: 3px; } .dot { top: 2px; width: 9px; height: 9px; margin-left: -4.5px; border-width: 2px; } .knob { top: 0; height: 14px; width: 4px; margin-left: -2px; }
+      .time { font-size: 9px; min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="frame">
+    <canvas id="stage" width="1920" height="1080"></canvas>
+    <div class="bar" id="bar">
+      <button id="pp" aria-label="재생"><svg viewBox="0 0 16 16"><path id="ppi" d="M4 2 L14 8 L4 14 Z" fill="currentColor"/></svg></button>
+      <div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div id="dots"></div><div class="knob" id="knob"></div></div>
+      <div class="time" id="time">00.0 / 45.6</div>
+    </div>
+  </div>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    /*
+      파이썬 기초 레시피 · 레몬에이드.py — a 45.6 s hand-drawn recipe explainer (1920x1080, 16:9).
+      100 BPM, one idea per bar; the glass never moves, the camera eases in for the finish.
+        변수(ice = 3 → 4) · 정수 int · 실수 float(juice 1.5 + water 2.0) · 문자열 str(name) · 불리언 bool(cold)
+        · 조건문 if/else · 반복문 for(stir ×3, lemon ×3) · 완성
+      Everything is a pure function of t: window.seek(t) / window.renderAt(t) · window.ready · ?t=12 hold · ?ui=0 · ?q=0.5
+      window.renderAudioWav() → base64 WAV of the soundtrack (OfflineAudioContext), used by the video render.
+    */
+    const W = 1920, H = 1080, BPM = 100, BEAT = 60 / BPM, BAR = BEAT * 4, NBARS = 19, DUR = NBARS * BAR;
+    const B = (bar, beat = 0) => bar * BAR + beat * BEAT;
+    const qs = new URLSearchParams(location.search);
+    const Q = Math.min(2, Math.max(0.25, parseFloat(qs.get("q") || "1")));
+
+    // ---------- palette & type (taken from the hand-drawn reference look) ----------
+    const INK = "#2b2a33", PAPER = "#f6f3ec", CORAL = "#ef6f6c", CORAL_D = "#d9534f", BLUSH = "#f3b0ab", ORANGE = "#f4a340", GREY = "#7a7783", SKY = "#7cc4e4", LEMON = "#f6cf4a";
+    const FJ = (s) => `${s}px Jua`, FG = (s) => `700 ${s}px Gaegu`, FM = (s) => `800 ${s}px "JetBrains Mono", Jua`;
+
+    // ---------- math: easing written as functions of time ----------
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const prog = (t, a, b) => clamp((t - a) / (b - a));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const expoOut = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+    const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+    // damped spring step response, x in seconds since release
+    function spring(x, w = 16, z = 0.42) {
+      if (x <= 0) return 0;
+      const wd = w * Math.sqrt(1 - z * z);
+      return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + ((z * w) / wd) * Math.sin(wd * x));
+    }
+    const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+    const mixHex = (a, b, k) => { const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16); const c = (s) => Math.round(lerp((pa >> s) & 255, (pb >> s) & 255, k)); return `rgb(${c(16)},${c(8)},${c(0)})`; };
+
+    // ---------- canvases ----------
+    const cv = document.getElementById("stage");
+    cv.width = Math.round(W * Q); cv.height = Math.round(H * Q);
+    const g = cv.getContext("2d");
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1); renderer.setSize(Math.round(W * Q), Math.round(H * Q), false);
+    renderer.setClearColor(0x000000, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // paper: flat warm white with a faint fibre speckle (no gradients)
+    const paper = document.createElement("canvas"); paper.width = W; paper.height = H;
+    { const p = paper.getContext("2d"); p.fillStyle = PAPER; p.fillRect(0, 0, W, H); for (let i = 0; i < 5200; i++) { p.fillStyle = `rgba(90,80,60,${0.025 + hash(i * 3.1) * 0.04})`; p.fillRect(hash(i) * W, hash(i + 9e3) * H, 1 + hash(i * 7) * 2, 1); } }
+
+    // ---------- 3D: a fixed glass, toon-shaded contents with ink outlines ----------
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 100);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.05));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-4, 6, 5); scene.add(sun);
+    const grad = (() => { const d = new Uint8Array([165, 165, 165, 255, 225, 225, 225, 255, 255, 255, 255, 255]); const tx = new THREE.DataTexture(d, 3, 1, THREE.RGBAFormat); tx.minFilter = tx.magFilter = THREE.NearestFilter; tx.needsUpdate = true; return tx; })();
+    const toon = (c, map = null) => new THREE.MeshToonMaterial({ color: c, gradientMap: grad, map });
+    const hullMat = new THREE.MeshBasicMaterial({ color: 0x2b2a33, side: THREE.BackSide });
+    const outline = (m, s = [1.09, 1.09, 1.09]) => { const h = new THREE.Mesh(m.geometry, hullMat); h.scale.set(...s); m.add(h); return m; };
+
+    const GH = 2.8, R0 = 1.0, R1 = 1.2, BASE = 0.22, OZ = 0.58;
+    const rAt = (y) => R0 + ((R1 - R0) * y) / GH;
+    const levelY = (v) => BASE + v * OZ;
+    const glass = new THREE.Group(); scene.add(glass);
+    const glassBody = new THREE.Mesh(new THREE.CylinderGeometry(R1, R0, GH, 72, 1, true), new THREE.MeshBasicMaterial({ color: 0xcfe8f3, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }));
+    glassBody.position.y = GH / 2; glassBody.renderOrder = 3; glass.add(glassBody);
+    const glassBase = new THREE.Mesh(new THREE.CylinderGeometry(rAt(BASE) - 0.02, R0, BASE, 72), new THREE.MeshBasicMaterial({ color: 0xb9dcea, transparent: true, opacity: 0.75, depthWrite: false }));
+    glassBase.position.y = BASE / 2; glassBase.renderOrder = 3; glass.add(glassBase);
+    // liquid: rebuilt to the current level each frame (tapered like the glass)
+    const liqMat = new THREE.MeshBasicMaterial({ color: 0xf2c14e, transparent: true, opacity: 0.86, depthWrite: false });
+    const topMat = new THREE.MeshBasicMaterial({ color: 0xf9e3a0, transparent: true, opacity: 0.92, depthWrite: false });
+    let liq = null;
+    const liqTop = new THREE.Mesh(new THREE.CircleGeometry(1, 64), topMat); liqTop.rotation.x = -Math.PI / 2; liqTop.renderOrder = 2; glass.add(liqTop);
+    function setLiquid(y) {
+      if (liq) { glass.remove(liq); liq.geometry.dispose(); liq = null; }
+      liqTop.visible = y > BASE + 0.01;
+      if (!liqTop.visible) return;
+      const h = y - BASE; liq = new THREE.Mesh(new THREE.CylinderGeometry(rAt(y) - 0.05, rAt(BASE) - 0.05, h, 64, 1, true), liqMat);
+      liq.position.y = BASE + h / 2; liq.renderOrder = 1; glass.add(liq);
+      liqTop.position.y = y; liqTop.scale.setScalar(rAt(y) - 0.05);
+    }
+    // ice cubes
+    const ICE = [
+      { p: [-0.38, BASE + 0.3, 0.15], r: [0.3, 0.4, 0.1], land: B(2, 1) },
+      { p: [0.37, BASE + 0.3, -0.12], r: [-0.2, 0.9, 0.2], land: B(2, 2) },
+      { p: [0.02, BASE + 0.8, 0.22], r: [0.5, 0.2, -0.3], land: B(2, 3) },
+      { p: [-0.1, BASE + 1.28, -0.08], r: [0.1, 1.2, 0.4], land: B(3, 2) },
+    ];
+    const iceGeo = new THREE.BoxGeometry(0.56, 0.56, 0.56);
+    ICE.forEach((c) => { c.m = outline(new THREE.Mesh(iceGeo, toon(0xe4f2f9)), [1.1, 1.1, 1.1]); glass.add(c.m); });
+    // lemon wheel texture (drawn, not downloaded)
+    const lemonTex = (() => {
+      const c = document.createElement("canvas"); c.width = c.height = 256; const x = c.getContext("2d");
+      x.fillStyle = "#f3c63f"; x.beginPath(); x.arc(128, 128, 124, 0, 7); x.fill();
+      x.fillStyle = "#fff8de"; x.beginPath(); x.arc(128, 128, 104, 0, 7); x.fill();
+      for (let k = 0; k < 9; k++) { const a0 = (k / 9) * Math.PI * 2 + 0.07, a1 = ((k + 1) / 9) * Math.PI * 2 - 0.07; x.fillStyle = "#f8df6c"; x.beginPath(); x.moveTo(128 + Math.cos((a0 + a1) / 2) * 10, 128 + Math.sin((a0 + a1) / 2) * 10); x.arc(128, 128, 94, a0, a1); x.closePath(); x.fill(); }
+      x.strokeStyle = "#2b2a33"; x.lineWidth = 7; x.beginPath(); x.arc(128, 128, 124, 0, 7); x.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const rindM = toon(0xf3c63f), faceM = toon(0xffffff, lemonTex);
+    const mkWheel = (r) => outline(new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.08, 48), [rindM, faceM, faceM]), [1.06, 1.5, 1.06]);
+    const SLICES = [
+      { x: -0.42, z: 0.22, tilt: [0.25, 0, 0.15], land: B(14, 1) },
+      { x: 0.32, z: 0.3, tilt: [-0.2, 0, -0.2], land: B(14, 2) },
+      { x: 0.02, z: -0.38, tilt: [0.15, 0, -0.1], land: B(14, 3) },
+    ];
+    SLICES.forEach((s) => { s.m = mkWheel(0.3); glass.add(s.m); });
+    const wheel = mkWheel(0.5); glass.add(wheel);
+    // striped straw
+    const strawTex = (() => { const c = document.createElement("canvas"); c.width = 16; c.height = 256; const x = c.getContext("2d"); for (let k = 0; k < 16; k++) { x.fillStyle = k % 2 ? "#ffffff" : CORAL; x.fillRect(0, k * 16, 16, 16); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    const strawG = new THREE.Group(), strawTilt = new THREE.Group(); strawG.add(strawTilt); glass.add(strawG);
+    const straw = outline(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 3.6, 20), toon(0xffffff, strawTex)), [1.35, 1.01, 1.35]);
+    straw.position.y = 1.8; strawTilt.add(straw); strawTilt.rotation.z = -0.22;
+
+    // ---------- timeline of the story ----------
+    const SECTIONS = [["변수", B(1)], ["정수", B(4)], ["실수", B(5)], ["문자열", B(7)], ["불리언", B(8)], ["조건문", B(9)], ["반복문", B(12)], ["완성", B(15)]];
+    const POURS = [{ a: B(5, 1), b: B(5, 3.5), v0: 0, v1: 1.5, col0: "#f2c14e", col1: "#f2c14e" }, { a: B(6, 1), b: B(6, 3.5), v0: 1.5, v1: 3.5, col0: "#f2c14e", col1: "#f7dc7e" }];
+    const STIRS = [B(13, 0), B(13, 1), B(13, 2)];
+    const volAt = (t) => POURS.reduce((v, p) => (t < p.a ? v : lerp(p.v0, p.v1, expoOut(prog(t, p.a, p.b)))), 0);
+    const liquidColor = (t) => mixHex("#f2c14e", "#f7dc7e", prog(t, B(6, 1), B(6, 3.5)));
+    function stirAngle(t) { return STIRS.reduce((a, s) => a + expoInOut(prog(t, s, s + 0.55)) * Math.PI * 2, 0); }
+
+    // sound + accent events (shared by the visuals and the soundtrack)
+    const EV = [
+      { t: B(0, 1), k: "thump" },
+      { t: B(1, 1), k: "pop" }, { t: B(1, 2), k: "tick" },
+      ...ICE.map((c) => ({ t: c.land, k: "clink" })),
+      { t: B(3, 2), k: "pop" }, { t: B(4, 1), k: "pop" },
+      { t: POURS[0].a, k: "pour", d: POURS[0].b - POURS[0].a + 0.2 }, { t: B(5, 3.5), k: "pop" },
+      { t: POURS[1].a, k: "pour", d: POURS[1].b - POURS[1].a + 0.2 },
+      { t: B(7, 1), k: "pop" }, { t: B(7, 2), k: "tick" }, { t: B(8, 1), k: "pop" }, { t: B(8, 2), k: "tick" },
+      { t: B(9, 2), k: "ding" }, { t: B(10, 0.5), k: "pop" }, { t: B(10, 1), k: "frost" }, { t: B(10, 2), k: "frost" }, { t: B(10, 3), k: "frost" },
+      { t: B(11, 1), k: "tick" }, { t: B(12, 1), k: "clinkLow" },
+      ...STIRS.map((s) => ({ t: s, k: "swish" })),
+      ...SLICES.map((s) => ({ t: s.land, k: "plop" })),
+      { t: B(15, 1), k: "pop" }, { t: B(15, 1.1), k: "clink" }, { t: B(16, 0), k: "chime" }, { t: B(18, 0), k: "sparkle" },
+      ...Array.from({ length: NBARS - 1 }, (_, b) => ({ t: B(b + 1), k: "page" })),
+    ];
+
+    // ---------- the card copy, one per bar ----------
+    const CARDS = [
+      { lab: "파이썬 기초 레시피", title: "레몬에이드.py", code: [], sub: "변수 · 자료형 · 조건문 · 반복문" },
+      { lab: "STEP 1 · 변수", title: "이름표 붙이기", code: ["ice = 3"], sub: "ice 라는 이름표에 3을 담아요" },
+      { lab: "STEP 1 · 변수", title: "얼음 3개 퐁당!", code: ["print(ice)  # 3"], sub: "이름을 부르면 담긴 값이 나와요" },
+      { lab: "STEP 1 · 변수", title: "값 바꾸기", code: ["ice = ice + 1"], sub: "언제든 새 값으로 바꿔요 → 4" },
+      { lab: "STEP 2 · 자료형", title: "정수 int", code: ["type(ice)  # int"], sub: "소수점 없는 숫자: 0, 4, 100" },
+      { lab: "STEP 2 · 자료형", title: "실수 float", code: ["juice = 1.5"], sub: "소수점이 있는 숫자" },
+      { lab: "STEP 2 · 자료형", title: "더하면 3.5", code: ["water = 2.0", "juice + water  # 3.5"], sub: "숫자끼리는 계산할 수 있어요" },
+      { lab: "STEP 2 · 자료형", title: "문자열 str", code: ['name = "레몬에이드"'], sub: "따옴표로 감싼 글자" },
+      { lab: "STEP 2 · 자료형", title: "불리언 bool", code: ["cold = False"], sub: "True(참) 아니면 False(거짓)" },
+      { lab: "STEP 3 · 조건문", title: "만약에…", code: ["if ice >= 3:", "    cold = True"], sub: "4 >= 3 → True!", subAt: 1.2 },
+      { lab: "STEP 3 · 조건문", title: "시원해졌어요!", code: ["print(cold)  # True"], sub: "조건이 참이면 안쪽 코드를 실행" },
+      { lab: "STEP 3 · 조건문", title: "아니면 else", code: ["if ice >= 3:", "    cold = True", "else:", "    ice = ice + 2"], sub: "조건이 거짓이면 else 쪽으로" },
+      { lab: "STEP 4 · 반복문", title: "for 반복", code: ["for i in range(3):", "    stir()"], sub: "같은 일을 3번 반복해요" },
+      { lab: "STEP 4 · 반복문", title: "빙글빙글 ×3", code: ["for i in range(3):", "    stir()"], sub: "i 는 0 → 1 → 2 로 바뀌어요" },
+      { lab: "STEP 4 · 반복문", title: "레몬 3조각", code: ["for i in range(3):", "    add(lemon)"], sub: "코드 2줄로 3번!" },
+      { lab: "마무리", title: "가니시 올리기", code: ["garnish(lemon)"], sub: "마지막 장식은 레몬 한 바퀴" },
+      { lab: "THAT'S A 레몬에이드.py", title: "짠! 완성!", big: "변수 · 자료형 · 조건 · 반복", sub: "ice · juice · water · name · cold" },
+      { lab: "lemonade.py", title: "전체 코드", code: ["ice = 3", "ice = ice + 1", "juice, water = 1.5, 2.0", 'name = "레몬에이드"', "cold = False", "if ice >= 3: cold = True", "for i in range(3): stir()", 'print(name, "완성!")'], sub: "" },
+      { lab: "lemonade.py", title: "전체 코드", code: ["ice = 3", "ice = ice + 1", "juice, water = 1.5, 2.0", 'name = "레몬에이드"', "cold = False", "if ice >= 3: cold = True", "for i in range(3): stir()", 'print(name, "완성!")'], sub: "", same: true },
+    ];
+
+    // ---------- 2D drawing helpers ----------
+    let BOIL = 0; // changes 8x a second: hand-drawn line boil, still a pure function of t
+    const jit = (i, a = 1.2) => (hash(i * 13.7 + BOIL * 3.17) - 0.5) * 2 * a;
+    function sketch(pts, { w = 4, color = INK, close = false, a = 1.1, seed = 0, alpha = 1, cap = "round" } = {}) {
+      if (pts.length < 2) return;
+      const p = pts.map(([x, y], i) => [x + jit(seed + i, a), y + jit(seed + i + 500, a)]);
+      g.save(); g.globalAlpha *= alpha; g.strokeStyle = color; g.lineWidth = w; g.lineCap = cap; g.lineJoin = "round"; g.beginPath(); g.moveTo(p[0][0], p[0][1]);
+      for (let i = 1; i < p.length - 1; i++) g.quadraticCurveTo(p[i][0], p[i][1], (p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2);
+      const L = p[p.length - 1]; if (close) { g.quadraticCurveTo(L[0], L[1], (L[0] + p[0][0]) / 2, (L[1] + p[0][1]) / 2); g.closePath(); } else g.lineTo(L[0], L[1]);
+      g.stroke(); g.restore();
+    }
+    function rr(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+    function txt(s, x, y, { font = FG(40), color = INK, align = "left", alpha = 1, spacing = 0 } = {}) {
+      if (alpha <= 0) return; g.save(); g.globalAlpha *= alpha; g.font = font; g.letterSpacing = `${spacing}px`; g.textAlign = align; g.textBaseline = "alphabetic"; g.fillStyle = color; g.fillText(s, x, y); g.restore();
+    }
+    function title(s, x, y, size, alpha = 1, maxW = 620) {
+      g.save(); g.font = FJ(size); const w = g.measureText(s).width; const k = Math.min(1, maxW / w); g.restore();
+      const sz = size * k;
+      g.save(); g.globalAlpha *= alpha; g.font = FJ(sz); g.textBaseline = "alphabetic"; g.lineJoin = "round";
+      g.fillStyle = BLUSH; g.fillText(s, x + 6, y + 6);
+      g.lineWidth = 7; g.strokeStyle = INK; g.strokeText(s, x, y); g.fillStyle = CORAL; g.fillText(s, x, y); g.restore();
+    }
+    // python-ish colouring: keywords coral, strings green, numbers orange, comments grey
+    function codeLine(s, x, y, size, alpha = 1, maxW = 610) {
+      if (alpha <= 0) return;
+      g.save(); g.font = FM(size); const full = g.measureText(s).width; const k = Math.min(1, maxW / full); g.restore();
+      const sz = size * k, re = /(#.*$)|("[^"]*")|\b(if|else|for|in|True|False|print|range|type)\b|\b(\d+(?:\.\d+)?)\b/g;
+      let last = 0, cx = x, m; const parts = [];
+      while ((m = re.exec(s))) { if (m.index > last) parts.push([s.slice(last, m.index), INK]); parts.push([m[0], m[1] ? GREY : m[2] ? "#3a8f5b" : m[3] ? CORAL_D : ORANGE]); last = m.index + m[0].length; }
+      if (last < s.length) parts.push([s.slice(last), INK]);
+      g.save(); g.globalAlpha *= alpha; g.font = FM(sz); g.textBaseline = "alphabetic";
+      parts.forEach(([p, c]) => { g.fillStyle = c; g.fillText(p, cx, y); cx += g.measureText(p).width; });
+      g.restore();
+    }
+    const v3 = new THREE.Vector3();
+    function P(x, y, z) { v3.set(x, y, z); glass.localToWorld(v3); v3.project(camera); return [((v3.x + 1) / 2) * W, ((1 - v3.y) / 2) * H]; }
+    function ringPts(r, y, a0 = 0, a1 = Math.PI * 2, n = 48, wob = null) { const out = []; for (let i = 0; i <= n; i++) { const a = lerp(a0, a1, i / n), rr2 = wob ? r + wob(a) : r; out.push(P(rr2 * Math.cos(a), y, rr2 * Math.sin(a))); } return out; }
+    // a burst of short accent dashes (the reference's little "pop" marks)
+    function burst(cx, cy, t, t0, { r = 120, n = 5, len = 34, seed = 1, cols = [CORAL, ORANGE], spread = Math.PI * 2, base = 0 } = {}) {
+      const k = expoOut(prog(t, t0, t0 + 0.35)), fade = 1 - prog(t, t0 + 0.45, t0 + 0.8); if (k <= 0 || fade <= 0) return;
+      for (let i = 0; i < n; i++) {
+        const a = base + (spread * (i + 0.5)) / n + (hash(seed + i) - 0.5) * 0.35, r0 = r + k * 26, r1 = r0 + len * k;
+        sketch([[cx + Math.cos(a) * r0, cy + Math.sin(a) * r0], [cx + Math.cos(a) * r1, cy + Math.sin(a) * r1]], { w: 6, color: cols[i % cols.length], alpha: fade, seed: seed * 10 + i });
+      }
+    }
+    function checkMark(cx, cy, s, k, color = "#fff", w = 6) {
+      if (k <= 0) return; const pts = [[cx - 0.42 * s, cy + 0.02 * s], [cx - 0.12 * s, cy + 0.3 * s], [cx + 0.42 * s, cy - 0.3 * s]];
+      const L1 = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), L2 = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]), d = k * (L1 + L2);
+      g.save(); g.strokeStyle = color; g.lineWidth = w; g.lineCap = "round"; g.lineJoin = "round"; g.beginPath(); g.moveTo(...pts[0]);
+      if (d <= L1) g.lineTo(lerp(pts[0][0], pts[1][0], d / L1), lerp(pts[0][1], pts[1][1], d / L1)); else { g.lineTo(...pts[1]); const u = (d - L1) / L2; g.lineTo(lerp(pts[1][0], pts[2][0], u), lerp(pts[1][1], pts[2][1], u)); }
+      g.stroke(); g.restore();
+    }
+    // luggage tag on a string: a variable's name and its value
+    function tagCard(ax, ay, tx, ty, name, val, valCol, k, flip = 1, rot = 0, badge = null, badgeK = 0) {
+      if (k <= 0) return;
+      sketch([[ax, ay], [lerp(ax, tx + 150, 0.5), lerp(ay, ty, 0.5) + 26], [tx + 186, ty + 18]], { w: 3, color: INK, seed: 77 + tx });
+      g.save(); g.translate(tx + 186, ty + 18); g.rotate(rot); g.scale(k, k * flip); g.translate(-186, -18);
+      const w = 210, h = 128;
+      g.fillStyle = BLUSH; rr(8, 8, w, h, 18); g.fill();
+      g.fillStyle = "#fffdf8"; rr(0, 0, w, h, 18); g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke();
+      g.beginPath(); g.arc(186, 18, 8, 0, 7); g.fillStyle = PAPER; g.fill(); g.lineWidth = 3; g.stroke();
+      if (flip > 0.05) { txt(name, 22, 44, { font: FM(30), color: GREY }); txt(val, 22, 108, { font: FJ(60), color: valCol }); }
+      g.restore();
+      if (badge && badgeK > 0) { const bx = tx + w + 18, by = ty + 90; g.save(); g.translate(bx, by); g.scale(badgeK, badgeK); g.fillStyle = INK; rr(-4, -30, 104, 46, 23); g.fill(); txt(badge, 48, 4, { font: FM(28), color: "#fff", align: "center" }); g.restore(); }
+    }
+    function chipAt(x, y, s, k, { bg = INK, fg = "#fff", size = 28 } = {}) {
+      if (k <= 0) return; g.save(); g.font = FM(size); const w = g.measureText(s).width + 36; g.restore();
+      g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = bg; rr(-w / 2, -size * 0.95, w, size * 1.6, size * 0.8); g.fill(); txt(s, 0, size * 0.38, { font: FM(size), color: fg, align: "center" }); g.restore();
+    }
+
+    // ---------- camera: still for the whole recipe, eases in for the finish ----------
+    const OX = parseFloat(qs.get("ox") || "310");
+    function camAt(t) {
+      const k = expoInOut(prog(t, B(15), B(16)));
+      return { pos: new THREE.Vector3(0, lerp(4.4, 4.0, k), lerp(12.6, 11.3, k)), look: new THREE.Vector3(0, lerp(1.4, 1.45, k), 0), ox: lerp(OX, OX - 10, k), oy: lerp(40, 70, k) };
+    }
+
+    // ---------- the frame, from t alone ----------
+    let lastT = 0;
+    function seek(t) {
+      t = clamp(t, 0, DUR); lastT = t; BOIL = Math.floor(t * 8);
+      // camera
+      const c = camAt(t); camera.position.copy(c.pos); camera.lookAt(c.look); camera.setViewOffset(W, H, c.ox, c.oy, W, H); camera.updateProjectionMatrix();
+      // glass drops in on beat 2 of bar 0 and never moves again (a gentle turn while we admire it)
+      const gk = spring(t - 0.1, 13, 0.5);
+      glass.position.y = (1 - gk) * -4.5; glass.scale.set(1, 1, 1);
+      glass.rotation.y = t > B(16) ? Math.sin((t - B(16)) * 0.9) * 0.12 : 0;
+      glass.updateMatrixWorld(true);
+      // liquid
+      const vol = volAt(t), ly = levelY(vol); setLiquid(ly); liqMat.color.set(liquidColor(t)); topMat.color.set(mixHex("#f8dc84", "#fbeab3", prog(t, B(6, 1), B(6, 3.5))));
+      const swirl = stirAngle(t);
+      // ice: falls with gravity, lands on the beat, squashes, then floats once the liquid is high enough
+      ICE.forEach((cb, i) => {
+        const t0 = cb.land - 0.36, m = cb.m; m.visible = t >= t0;
+        if (!m.visible) return;
+        const u = prog(t, t0, cb.land), dt = t - cb.land;
+        let y = dt < 0 ? lerp(4.8, cb.p[1], u * u) : cb.p[1] + 0.2 * Math.exp(-7 * dt) * Math.abs(Math.sin(dt * 13));
+        if (ly > cb.p[1] + 0.12) y = Math.max(y, ly - 0.24 - i * 0.05 + Math.sin(t * 2.1 + i) * 0.025);
+        const a = Math.atan2(cb.p[2], cb.p[0]) + swirl * 0.6, rad = Math.hypot(cb.p[0], cb.p[2]);
+        m.position.set(Math.cos(a) * rad, y, Math.sin(a) * rad);
+        const sq = dt < 0 ? 1 + 0.28 * u : 1 - 0.24 * Math.exp(-9 * dt) * Math.cos(dt * 24);
+        m.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+        m.rotation.set(cb.r[0] + (1 - u) * 2.4, cb.r[1] + (1 - u) * 1.8 + swirl * 0.6, cb.r[2]);
+      });
+      // lemon slices: three drops in the for-loop, then float
+      SLICES.forEach((s, i) => {
+        const t0 = s.land - 0.36, m = s.m; m.visible = t >= t0; if (!m.visible) return;
+        const u = prog(t, t0, s.land), dt = t - s.land, rest = ly - 0.02;
+        const y = dt < 0 ? lerp(4.8, rest, u * u) : rest - 0.12 * Math.exp(-6 * dt) * Math.sin(dt * 14) + Math.sin(t * 1.7 + i) * 0.015;
+        m.position.set(s.x, y, s.z); m.rotation.set(s.tilt[0] + (1 - u) * 3, 0, s.tilt[2] + (1 - u) * 2);
+        const sq = dt < 0 ? 1 + 0.2 * u : 1 - 0.18 * Math.exp(-9 * dt) * Math.cos(dt * 22); m.scale.set(1, sq, 1);
+      });
+      // straw: springs in, then three stirs — one per beat
+      strawG.visible = t >= B(12, 0.6);
+      { const k = spring(t - B(12, 0.6), 15, 0.45), a = swirl + 0.35; strawG.position.set(Math.cos(a) * 0.42, BASE + 0.03 + Math.max(0, 1 - k) * 3.2, Math.sin(a) * 0.42); strawG.rotation.y = -a; }
+      // garnish wheel slides onto the rim
+      wheel.visible = t >= B(15, 0.6);
+      { const k = spring(t - B(15, 0.6), 12, 0.42); wheel.position.set(lerp(2.6, 0.86, k), lerp(4.6, GH + 0.04, k), 0.72); wheel.rotation.set(Math.PI / 2 - 0.2, -0.5 + (1 - k) * 2.5, 0.25); }
+      // render 3D, then compose
+      renderer.render(scene, camera);
+      g.setTransform(Q, 0, 0, Q, 0, 0);
+      g.drawImage(paper, 0, 0, W, H);
+      g.drawImage(renderer.domElement, 0, 0, W, H);
+      drawOverlay(t, ly, swirl, gk);
+      updateBar(t);
+    }
+
+    function drawOverlay(t, ly, swirl, gk) {
+      const glassIn = t >= 0.1;
+      // ---- the pour stream (2D, crisp, behind the glass outline)
+      POURS.forEach((p, i) => {
+        const on = prog(t, p.a - 0.25, p.a), off = prog(t, p.b - 0.3, p.b + 0.05); if (on <= 0 || off >= 1) return;
+        const [sx] = P(0.18, GH, 0), surf = P(0.18, Math.max(ly, BASE), 0)[1];
+        const head = lerp(-20, surf, expoOut(on)), tail = lerp(-20, surf, expoInOut(off));
+        const wd = 22 * (1 - off * 0.6), col = liquidColor(t);
+        g.save(); g.lineCap = "round"; g.strokeStyle = INK; g.lineWidth = wd + 7; g.beginPath(); g.moveTo(sx, tail); g.lineTo(sx + Math.sin(t * 30) * 1.5, head); g.stroke();
+        g.strokeStyle = col; g.lineWidth = wd; g.stroke(); g.strokeStyle = "rgba(255,255,255,0.7)"; g.lineWidth = 4; g.beginPath(); g.moveTo(sx - wd * 0.2, tail + 10); g.lineTo(sx - wd * 0.2, head - 12); g.stroke(); g.restore();
+        if (on >= 1 && off < 0.9) for (let k = 0; k < 6; k++) { const a = -Math.PI * (0.15 + 0.7 * hash(k + BOIL * 7)), r = 26 + 30 * hash(k * 3 + BOIL); g.save(); g.fillStyle = col; g.strokeStyle = INK; g.lineWidth = 2.5; g.beginPath(); g.arc(sx + Math.cos(a) * r, surf + Math.sin(a) * r * 0.6, 6 + 4 * hash(k + 40), 0, 7); g.fill(); g.stroke(); g.restore(); }
+      });
+      if (!glassIn) return;
+      // ---- glass: hand-drawn outline, highlights, liquid surface line
+      const rimFront = ringPts(R1, GH, 0, Math.PI, 40), rimBack = ringPts(R1, GH, Math.PI, Math.PI * 2, 40);
+      sketch(rimBack, { w: 4, seed: 11 });
+      if (ly > BASE + 0.01) {
+        const pour = POURS.some((p) => t > p.a && t < p.b + 0.6), stir = STIRS.some((s) => t > s && t < s + 0.9);
+        const wob = pour || stir ? (a) => Math.sin(a * 7 + t * 18) * 0.03 : null;
+        sketch(ringPts(rAt(ly) - 0.05, ly, 0, Math.PI * 2, 56, wob), { w: 3.5, color: "#c99a1f", close: true, seed: 31 });
+        if (stir) { const [cx, cy] = P(0, ly, 0); for (let k = 0; k < 2; k++) { const pts = []; for (let i = 0; i <= 20; i++) { const a = swirl * 1.2 + k * Math.PI + i * 0.16, r = (0.25 + i * 0.025) * (rAt(ly) - 0.1); pts.push(P(r * Math.cos(a), ly, r * Math.sin(a))); } sketch(pts, { w: 3, color: "#c99a1f", seed: 60 + k }); } }
+      }
+      const L0 = P(-R0, 0, 0), L1 = P(-R1, GH, 0), R0p = P(R0, 0, 0), R1p = P(R1, GH, 0);
+      sketch([L1, P(-rAt(GH / 2), GH / 2, 0), L0], { w: 4.5, seed: 21 }); sketch([R1p, P(rAt(GH / 2), GH / 2, 0), R0p], { w: 4.5, seed: 25 });
+      sketch(ringPts(R0, 0, 0, Math.PI, 40), { w: 4.5, seed: 41 }); sketch(ringPts(rAt(BASE), BASE, 0, Math.PI, 40), { w: 2.5, color: "rgba(43,42,51,0.45)", seed: 45 });
+      sketch(rimFront, { w: 4.5, seed: 15 });
+      [[2.3, 10, 0.55, 2.2], [2.45, 5, 1.0, 2.35]].forEach(([th, w, y0, y1], k) => { const pts = [y0, (y0 + y1) / 2, y1].map((y) => P(rAt(y) * 0.97 * Math.cos(th), y, rAt(y) * 0.97 * Math.sin(th))); sketch(pts, { w, color: "rgba(255,255,255,0.9)", seed: 90 + k, a: 0.4 }); });
+
+      // ---- measurement ticks on the right (crisp, readable at a glance)
+      const tickK = (v) => spring(t - (B(5) + 0.15 * v), 16, 0.5);
+      for (let v = 1; v <= 4; v++) {
+        const k = tickK(v); if (k <= 0) continue; const y = levelY(v), [x, yy] = P(rAt(y), y, 0);
+        sketch([[x + 16, yy], [x + 16 + 36 * k, yy]], { w: 4, color: CORAL, seed: 200 + v });
+        txt(`${v} oz`, x + 62, yy + 12, { font: FJ(34), color: INK, alpha: clamp(k) });
+      }
+      if (t > POURS[0].a) {
+        const v = volAt(t), y = levelY(v), [x, yy] = P(rAt(y), y, 0), k = spring(t - POURS[0].a, 14, 0.5) * (1 - expoOut(prog(t, B(15), B(15) + 0.4)));
+        if (k > 0.01) { g.save(); g.translate(x + 150, yy); g.scale(k, k); g.fillStyle = CORAL; rr(-4, -32, 158, 60, 30); g.fill(); g.lineWidth = 3.5; g.strokeStyle = INK; g.stroke();
+        g.beginPath(); g.moveTo(-18, -2); g.lineTo(-4, -12); g.lineTo(-4, 8); g.closePath(); g.fillStyle = CORAL; g.fill(); txt(`${v.toFixed(1)} oz`, 75, 12, { font: FJ(38), color: "#fff", align: "center" }); g.restore(); }
+        if (k > 0.01) chipAt(x + 228, yy - 62, "float", spring(t - B(5, 3.5), 15, 0.45) * k, { size: 26 });
+      }
+
+      // ---- variable tags on strings, hanging from the rim on the left
+      const iceA = P(-R1 + 0.05, GH - 0.05, 0.3), iceK = spring(t - B(1, 1), 13, 0.4);
+      const flipIce = t > B(3, 2) ? Math.abs(Math.cos(Math.PI * prog(t, B(3, 2), B(3, 2) + 0.3))) : 1;
+      tagCard(iceA[0], iceA[1], iceA[0] - 360, iceA[1] + 20, "ice", t < B(1, 2) ? "?" : t < B(3, 2.15) ? "3" : "4", CORAL, iceK, flipIce, Math.sin((t - B(1, 1)) * 4) * 0.12 * Math.exp(-2 * Math.max(0, t - B(1, 1))), "int", spring(t - B(4, 1), 15, 0.45));
+      const coldA = P(-rAt(1.0), 1.0, 0.4), coldK = spring(t - B(8, 1), 13, 0.4), isTrue = t > B(10, 0.5) + 0.15;
+      const flipCold = t > B(10, 0.5) ? Math.abs(Math.cos(Math.PI * prog(t, B(10, 0.5), B(10, 0.5) + 0.3))) : 1;
+      tagCard(coldA[0], coldA[1], coldA[0] - 360, coldA[1] + 70, "cold", isTrue ? "True" : "False", isTrue ? "#2f8fc0" : GREY, coldK, flipCold, Math.sin((t - B(8, 1)) * 4) * 0.12 * Math.exp(-2 * Math.max(0, t - B(8, 1))), "bool", spring(t - B(8, 2), 15, 0.45));
+
+      // ---- name sticker slaps onto the glass
+      { const k = t >= B(7, 1) ? spring(t - B(7, 1), 18, 0.38) : 0; if (k > 0) { const [x, y] = P(0, 1.55, rAt(1.55)); const sc = lerp(1.7, 1, k);
+        g.save(); g.translate(x, y); g.rotate(-0.07 + (1 - k) * 0.3); g.scale(sc, sc); g.globalAlpha = clamp(k * 3);
+        g.fillStyle = BLUSH; rr(-160 + 7, -46 + 7, 320, 92, 20); g.fill(); g.fillStyle = "#fffdf8"; rr(-160, -46, 320, 92, 20); g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke();
+        txt('"레몬에이드"', 0, 18, { font: FJ(50), color: "#3a8f5b", align: "center" }); g.restore();
+        chipAt(x - 205, y - 52, "str", spring(t - B(7, 2), 15, 0.45), { size: 26 }); } }
+
+      // ---- frost: drops bead up on the glass once cold becomes True
+      if (t > B(10, 0.5)) {
+        for (let k = 0; k < 18; k++) {
+          const at = B(10, 0.5) + k * 0.08, s = spring(t - at, 18, 0.5); if (s <= 0) continue;
+          const th = Math.PI * (0.18 + 0.64 * hash(k * 5.1)), y = 0.45 + 2.1 * hash(k * 2.7 + 1), r = rAt(y) * 0.99, [x, yy] = P(r * Math.cos(th), y, r * Math.sin(th));
+          const sz = (6 + 6 * hash(k + 3)) * s;
+          g.save(); g.fillStyle = "rgba(255,255,255,0.92)"; g.strokeStyle = "rgba(43,42,51,0.55)"; g.lineWidth = 2; g.beginPath(); g.ellipse(x, yy, sz * 0.8, sz, 0, 0, 7); g.fill(); g.stroke(); g.restore();
+        }
+        const fk = 1 - prog(t, B(12) - 0.4, B(12));
+        [[-0.4, GH + 0.7, 0], [R1 + 0.55, GH + 0.25, 0], [-R1 - 0.45, GH + 0.25, 0]].forEach(([x, y, z], k) => {
+          const s = spring(t - B(10, 1 + k), 14, 0.45) * fk; if (s <= 0) return; const [px, py] = P(x, y, z);
+          for (let a = 0; a < 3; a++) { const ang = (a * Math.PI) / 3 + t * 0.6; sketch([[px - Math.cos(ang) * 26 * s, py - Math.sin(ang) * 26 * s], [px + Math.cos(ang) * 26 * s, py + Math.sin(ang) * 26 * s]], { w: 5, color: SKY, seed: 300 + k * 3 + a }); }
+        });
+      }
+
+      // ---- loop counter bubble: i = 0, 1, 2 for the stirs, then for the lemons
+      const loops = [[STIRS[0], STIRS], [SLICES[0].land - 0.36, SLICES.map((s) => s.land - 0.36)]];
+      loops.forEach(([start, marks], li) => {
+        const end = li === 0 ? B(14) - 0.05 : B(15) - 0.05; if (t < start || t > end + 0.3) return;
+        let i = 0; marks.forEach((m, k) => { if (t >= m) i = k; });
+        const pk = spring(t - marks[i], 20, 0.4), out = 1 - prog(t, end, end + 0.3), [x, y] = P(R1 + 0.6, GH + 0.65, 0);
+        g.save(); g.translate(x, y); g.scale(lerp(0.75, 1, pk) * out, lerp(0.75, 1, pk) * out);
+        g.fillStyle = BLUSH; g.beginPath(); g.arc(7, 7, 74, 0, 7); g.fill(); g.fillStyle = "#fffdf8"; g.beginPath(); g.arc(0, 0, 74, 0, 7); g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke();
+        txt("i =", 0, -12, { font: FM(28), color: GREY, align: "center" }); txt(String(i), 0, 46, { font: FJ(64), color: CORAL, align: "center" }); g.restore();
+      });
+
+      // ---- accent dashes on the moments that land
+      const [gx, gy] = P(0, GH * 0.55, 0);
+      EV.forEach((e, i) => {
+        if (!["thump", "clink", "pop", "ding", "plop", "chime", "sparkle"].includes(e.k) || t < e.t || t > e.t + 0.9) return;
+        if (e.k === "pop" || e.k === "clink" || e.k === "plop") burst(gx, gy - 140, t, e.t, { r: 250, n: 4, seed: i * 7, len: 30, spread: Math.PI * 0.8, base: -Math.PI * 0.9 });
+        else burst(gx, gy, t, e.t, { r: 330, n: 8, seed: i * 7, len: 40 });
+      });
+      if (t > B(16, 0.3)) { const k = spring(t - B(16, 0.3), 12, 0.5); [[-2.15, 0], [-1.6, 0], [-1.05, 0]].forEach(([a, sh], i) => { const r0 = 330, r1 = 330 + 42 * k; sketch([[gx + Math.cos(a) * r0, gy + Math.sin(a) * r0 - sh * 0], [gx + Math.cos(a) * r1, gy + Math.sin(a) * r1]], { w: 6, color: i % 2 ? ORANGE : CORAL, seed: 700 + i }); }); }
+
+      drawCard(t);
+      drawTimeline(t);
+    }
+
+    // ---------- the recipe card ----------
+    const CW = 700, CX = 1120, CY = 470;
+    function cardHeight(c) { if (!c) return 300; const n = c.code ? c.code.length : 0, lh = n > 4 ? 52 : n > 2 ? 66 : 76; return 64 + 118 + (c.big ? 90 : 0) + (n ? 26 + n * lh : 0) + (c.sub ? 76 : 10) + 34; }
+    function cardContent(c, x, y, s, alpha) {
+      if (!c || alpha <= 0) return;
+      const n = c.code ? c.code.length : 0, lh = n > 4 ? 52 : n > 2 ? 66 : 76, size = n > 4 ? 38 : n > 2 ? 50 : 60;
+      txt(c.lab, x + 44, y + 66, { font: FG(40), color: CORAL_D, alpha: alpha * clamp(s / 0.15), spacing: 1 });
+      const tk = spring(s - 0.05, 16, 0.5); title(c.title, x + 44, y + 64 + 112 - (1 - tk) * 20, 104, alpha * clamp(tk * 2));
+      let yy = y + 64 + 118;
+      if (c.big) { txt(c.big, x + 44, yy + 66, { font: FJ(52), color: INK, alpha: alpha * clamp((s - 0.25) / 0.2) }); yy += 90; }
+      for (let i = 0; i < n; i++) { const at = c.same ? -1 : 0.3 + i * 0.12, k = spring(s - at, 18, 0.55); codeLine(c.code[i], x + 46 + (1 - k) * 30, yy + 26 + (i + 1) * lh - 12, size, alpha * clamp(k * 1.5)); }
+      if (n) yy += 26 + n * lh;
+      if (c.sub) { const at = c.subAt ?? 0.55, k = spring(s - at, 16, 0.55); txt(c.sub, x + 44, yy + 58, { font: FG(44), color: GREY, alpha: alpha * clamp(k * 1.5) }); }
+      if (c.title === "만약에…" && s > 1.2) { const k = spring(s - 1.2, 14, 0.45); g.save(); g.translate(x + CW - 90, y + 120); g.rotate(-0.15); g.scale(k, k); g.fillStyle = "#3a8f5b"; g.beginPath(); g.arc(0, 0, 48, 0, 7); g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); checkMark(0, 2, 56, prog(s, 1.25, 1.5)); g.restore(); }
+    }
+    function drawCard(t) {
+      const enter = spring(t - B(0, 1), 11, 0.55); if (enter <= 0.001) return;
+      const b = Math.min(NBARS - 1, Math.floor(t / BAR)), s = t - b * BAR;
+      const cur = CARDS[b], prev = b > 0 ? CARDS[b - 1] : null;
+      const hk = b > 0 ? spring(s, 14, 0.6) : 1, h = lerp(cardHeight(prev), cardHeight(cur), hk);
+      const x = CX + (1 - enter) * 820, y = CY - h / 2;
+      // motion trail: ghost copies along the slide while it moves fast
+      const v = (spring(t - B(0, 1), 11, 0.55) - spring(t - 1 / 60 - B(0, 1), 11, 0.55)) * 820 * 60;
+      const ghosts = Math.min(4, Math.floor(Math.abs(v) / 900));
+      for (let k = ghosts; k >= 1; k--) { g.save(); g.globalAlpha = 0.12; g.fillStyle = "#fffdf8"; rr(x + k * v / 240, y, CW, h, 26); g.fill(); g.restore(); }
+      g.save(); g.fillStyle = BLUSH; rr(x + 12, y + 12, CW, h, 26); g.fill(); g.fillStyle = "#fffdf8"; rr(x, y, CW, h, 26); g.fill(); g.lineWidth = 4.5; g.strokeStyle = INK; g.stroke(); g.restore();
+      g.save(); rr(x, y, CW, h, 26); g.clip();
+      const swap = b > 0 && !cur.same;
+      if (swap && s < 0.2 && prev) cardContent(prev, x, y - prog(s, 0, 0.2) * 40, 9, 1 - prog(s, 0, 0.2));
+      cardContent(cur, x, y, cur.same ? 9 : swap ? s - 0.12 : t - B(0, 1), cur.same ? 1 : 1);
+      g.restore();
+    }
+
+    // ---------- the step timeline along the bottom ----------
+    function drawTimeline(t) {
+      const N = SECTIONS.length, x0 = 200, x1 = 1720, y = 884;
+      const xs = SECTIONS.map((_, i) => lerp(x0, x1, i / (N - 1)));
+      for (let i = 0; i < N - 1; i++) {
+        const k = expoOut(prog(t, 1.2 + i * 0.08, 1.6 + i * 0.08)); if (k <= 0) continue;
+        const done = t >= SECTIONS[i + 1][1] + 0.3, a = xs[i] + 34, b2 = lerp(a, xs[i + 1] - 34, k);
+        sketch([[a, y], [b2, y]], { w: 5, color: done ? CORAL : "#d8d1c4", seed: 400 + i, a: 0.8 });
+      }
+      SECTIONS.forEach(([lab, at], i) => {
+        const appear = spring(t - (1.1 + i * 0.08), 16, 0.5); if (appear <= 0) return;
+        const on = t >= at + 0.3, k = on ? spring(t - at - 0.3, 18, 0.35) : 0, cur = on && (i === N - 1 || t < SECTIONS[i + 1][1] + 0.3);
+        const r = 30 * appear * (on ? lerp(0.8, 1, k) : 0.86);
+        g.save(); if (on) { g.fillStyle = BLUSH; g.beginPath(); g.arc(xs[i] + 4, y + 4, r, 0, 7); g.fill(); }
+        g.fillStyle = on ? CORAL : "#fffdf8"; g.beginPath(); g.arc(xs[i], y, r, 0, 7); g.fill(); g.lineWidth = 4; g.strokeStyle = INK; g.stroke(); g.restore();
+        if (on) checkMark(xs[i], y, 36, prog(t, at + 0.3, at + 0.55));
+        txt(lab, xs[i], y + 74, { font: FJ(40), color: cur ? INK : on ? "#5b5866" : "#a9a3b0", align: "center", alpha: appear });
+        if (cur) sketch([[xs[i] - 40, y + 88], [xs[i] + 40, y + 88]], { w: 5, color: CORAL, seed: 480 + i });
+      });
+    }
+
+    // ---------- soundtrack: light music + a sound for every step, rendered offline ----------
+    let audioBuf = null;
+    async function buildAudio() {
+      if (audioBuf) return audioBuf;
+      const SR = 44100, ctx = new OfflineAudioContext(2, Math.ceil(SR * (DUR + 0.6)), SR);
+      const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 3; comp.connect(ctx.destination);
+      const master = ctx.createGain(); master.gain.value = 2.4; master.connect(comp);
+      const music = ctx.createGain(); music.connect(master); music.gain.setValueAtTime(0.5, 0); music.gain.setValueAtTime(0.5, DUR - 2.4); music.gain.linearRampToValueAtTime(0.0001, DUR + 0.4);
+      const sfx = ctx.createGain(); sfx.gain.value = 1; sfx.connect(master);
+      const nb = ctx.createBuffer(1, SR * 2, SR); { const d = nb.getChannelData(0); let s = 7; for (let i = 0; i < d.length; i++) { s = (s * 16807) % 2147483647; d[i] = (s / 2147483647) * 2 - 1; } }
+      const pan = (dest, p) => { const n = ctx.createStereoPanner(); n.pan.value = p; n.connect(dest); return n; };
+      const tone = (dest, t0, f, { type = "sine", a = 0.004, dec = 0.4, vol = 0.1, f1 = null, p = 0 } = {}) => {
+        const o = ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t0); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t0 + dec * 0.7);
+        const gn = ctx.createGain(); gn.gain.setValueAtTime(0.0001, t0); gn.gain.linearRampToValueAtTime(vol, t0 + a); gn.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dec);
+        o.connect(gn); gn.connect(pan(dest, p)); o.start(t0); o.stop(t0 + a + dec + 0.05);
+      };
+      const noise = (dest, t0, dur, { type = "bandpass", f = 2000, f1 = null, q = 1, vol = 0.1, a = 0.004, hold = false, p = 0 } = {}) => {
+        const src = ctx.createBufferSource(); src.buffer = nb; src.loop = true;
+        const bq = ctx.createBiquadFilter(); bq.type = type; bq.frequency.setValueAtTime(f, t0); if (f1) bq.frequency.exponentialRampToValueAtTime(f1, t0 + dur); bq.Q.value = q;
+        const gn = ctx.createGain(); gn.gain.setValueAtTime(0.0001, t0); gn.gain.linearRampToValueAtTime(vol, t0 + a);
+        if (hold) { gn.gain.setValueAtTime(vol, t0 + dur - 0.25); gn.gain.linearRampToValueAtTime(0.0001, t0 + dur); } else gn.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(bq); bq.connect(gn); gn.connect(pan(dest, p)); src.start(t0, (t0 * 0.37) % 1.5); src.stop(t0 + dur + 0.05);
+      };
+      const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+      // music: I–vi–IV–V in C, plucked eighths, soft bass and kit from bar 1
+      const PROG = [[48, 60, 64, 67, 72], [45, 57, 60, 64, 69], [41, 53, 57, 60, 65], [43, 55, 59, 62, 67]], PAT = [1, 2, 3, 4, 3, 2, 3, 2];
+      for (let b = 0; b < NBARS; b++) {
+        const tb = b * BAR, ch = PROG[b % 4], last = b === NBARS - 1;
+        PAT.forEach((ix, e) => { if (last && e > 0) return; const f = mtof(ch[ix] + 12); tone(music, tb + (e * BEAT) / 2, f, { vol: b === 0 ? 0.045 : 0.06, dec: 0.32, p: e % 2 ? 0.25 : -0.25 }); tone(music, tb + (e * BEAT) / 2, f * 3, { vol: 0.008, dec: 0.12 }); });
+        if (last) { ch.slice(1).forEach((m, i) => tone(music, tb + i * 0.06, mtof(m + 12), { vol: 0.05, dec: 2.2 })); tone(music, tb, mtof(ch[0]), { type: "triangle", vol: 0.14, dec: 2.0 }); continue; }
+        if (b === 0) continue;
+        [0, 2].forEach((bt) => { tone(music, tb + bt * BEAT, mtof(ch[0]), { type: "triangle", vol: 0.16, dec: 0.5 }); tone(music, tb + bt * BEAT, 140, { f1: 45, vol: 0.32, dec: 0.22 }); });
+        tone(music, tb + 3.5 * BEAT, mtof(ch[0] + 7), { type: "triangle", vol: 0.1, dec: 0.25 });
+        [1, 3].forEach((bt) => noise(music, tb + bt * BEAT, 0.12, { f: 1800, q: 0.8, vol: 0.07 }));
+        if (b >= 2) for (let e = 0; e < 8; e++) noise(music, tb + (e * BEAT) / 2, 0.04, { type: "highpass", f: 7000, vol: e % 2 ? 0.035 : 0.018, p: 0.3 });
+      }
+      // effects
+      EV.forEach((e) => {
+        const t0 = e.t;
+        if (e.k === "clink") { [2350, 3520, 5080].forEach((f, i) => tone(sfx, t0, f, { vol: 0.13 / (i + 1), dec: 0.5 - i * 0.12, p: -0.2 })); noise(sfx, t0, 0.03, { f: 6000, vol: 0.06 }); }
+        if (e.k === "clinkLow") [1480, 2210].forEach((f, i) => tone(sfx, t0, f, { vol: 0.1 / (i + 1), dec: 0.45 }));
+        if (e.k === "thump") { tone(sfx, t0, 190, { f1: 70, vol: 0.35, dec: 0.25 }); [1700, 2600].forEach((f) => tone(sfx, t0, f, { vol: 0.05, dec: 0.3 })); }
+        if (e.k === "pop") tone(sfx, t0, 880, { f1: 300, vol: 0.18, dec: 0.1, p: -0.3 });
+        if (e.k === "tick" || e.k === "page") tone(sfx, t0, e.k === "tick" ? 1900 : 1200, { type: "square", vol: e.k === "tick" ? 0.035 : 0.018, dec: 0.03, p: 0.4 });
+        if (e.k === "pour") { noise(sfx, t0, e.d, { f: 650, f1: 1500, q: 1.3, vol: 0.2, a: 0.08, hold: true, p: 0.1 }); noise(sfx, t0, e.d, { type: "lowpass", f: 400, f1: 700, vol: 0.12, a: 0.08, hold: true }); for (let k = 0; k < e.d * 9; k++) tone(sfx, t0 + k / 9 + hash(k) * 0.05, 300 + hash(k + 9) * 500, { f1: 900, vol: 0.025, dec: 0.06 }); }
+        if (e.k === "swish") noise(sfx, t0, 0.45, { f: 400, f1: 2200, q: 2, vol: 0.16, a: 0.1, p: lerp(-0.4, 0.4, hash(t0)) });
+        if (e.k === "plop") { tone(sfx, t0, 330, { f1: 120, vol: 0.25, dec: 0.14 }); noise(sfx, t0, 0.18, { f: 900, f1: 400, vol: 0.06 }); }
+        if (e.k === "ding") [1046.5, 1568].forEach((f, i) => tone(sfx, t0 + i * 0.09, f, { vol: 0.09, dec: 0.6 }));
+        if (e.k === "frost") tone(sfx, t0, 2637 + hash(t0) * 400, { vol: 0.04, dec: 0.5, p: 0.3 });
+        if (e.k === "chime") [72, 76, 79, 84, 88].forEach((m, i) => tone(sfx, t0 + i * 0.08, mtof(m + 12), { vol: 0.07, dec: 1.2, p: i % 2 ? 0.3 : -0.3 }));
+        if (e.k === "sparkle") [96, 100, 103].forEach((m, i) => tone(sfx, t0 + i * 0.07, mtof(m), { vol: 0.035, dec: 0.6 }));
+      });
+      audioBuf = await ctx.startRendering();
+      return audioBuf;
+    }
+    function wavB64(buf) {
+      const n = buf.length, ch = 2, out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+      const w = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+      w(0, "RIFF"); out.setUint32(4, 36 + n * ch * 2, true); w(8, "WAVE"); w(12, "fmt "); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
+      out.setUint32(24, buf.sampleRate, true); out.setUint32(28, buf.sampleRate * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true); w(36, "data"); out.setUint32(40, n * ch * 2, true);
+      const L = buf.getChannelData(0), R = buf.getChannelData(1); let o = 44;
+      for (let i = 0; i < n; i++) { out.setInt16(o, clamp(L[i], -1, 1) * 32767, true); out.setInt16(o + 2, clamp(R[i], -1, 1) * 32767, true); o += 4; }
+      let s = ""; const u8 = new Uint8Array(out.buffer); for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s);
+    }
+    window.renderAudioWav = async () => wavB64(await buildAudio());
+
+    // ---------- playback & the time bar ----------
+    const bar = document.getElementById("bar"), knob = document.getElementById("knob"), fill = document.getElementById("fill"), timeEl = document.getElementById("time"), track = document.getElementById("track"), ppi = document.getElementById("ppi");
+    if (qs.get("ui") === "0") bar.classList.add("hide");
+    document.getElementById("dots").innerHTML = SECTIONS.map(([l, a]) => `<div class="dot" data-a="${a}" title="${l}" style="left:${(a / DUR) * 100}%"></div>`).join("");
+    const dots = [...document.querySelectorAll(".dot")];
+    function updateBar(t) { const p = (t / DUR) * 100; knob.style.left = p + "%"; fill.style.width = p + "%"; timeEl.textContent = `${t.toFixed(1).padStart(4, "0")} / ${DUR.toFixed(1)}`; dots.forEach((d) => d.classList.toggle("on", t >= +d.dataset.a)); }
+    let playing = false, actx = null, src = null, t0Wall = 0, t0 = 0, started = false;
+    async function play(from) {
+      if (from >= DUR - 0.05) from = 0;
+      playing = true; ppi.setAttribute("d", "M3 2 H7 V14 H3 Z M9 2 H13 V14 H9 Z"); t0 = from; t0Wall = performance.now();
+      try {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)(); await actx.resume();
+        const buf = await buildAudio(); if (!playing) return;
+        src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+        t0 = from + (performance.now() - t0Wall) / 1000; src.start(0, t0); t0Wall = performance.now();
+      } catch (e) { /* silent playback still works */ }
+      requestAnimationFrame(loop);
+    }
+    function pause() { playing = false; ppi.setAttribute("d", "M4 2 L14 8 L4 14 Z"); if (src) { try { src.stop(); } catch (e) {} src = null; } }
+    function loop() { if (!playing) return; const t = t0 + (performance.now() - t0Wall) / 1000; if (t >= DUR) { seek(DUR); pause(); return; } seek(t); requestAnimationFrame(loop); }
+    function toggle() { if (playing) { pause(); return; } const from = started ? lastT : 0; started = true; play(from); }
+    document.getElementById("pp").addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+    cv.addEventListener("click", toggle);
+    const scrub = (e) => { const r = track.getBoundingClientRect(); const t = clamp((e.clientX - r.left) / r.width) * DUR; started = true; const was = playing; pause(); seek(t); if (was) play(t); };
+    track.addEventListener("pointerdown", (e) => { track.setPointerCapture(e.pointerId); scrub(e); track.onpointermove = (ev) => { if (ev.buttons) { pause(); seek(clamp((ev.clientX - track.getBoundingClientRect().left) / track.getBoundingClientRect().width) * DUR); } }; });
+    addEventListener("keydown", (e) => { if (e.code === "Space") { e.preventDefault(); toggle(); } if (e.code === "ArrowRight") { started = true; seek(Math.min(DUR, lastT + BAR)); } if (e.code === "ArrowLeft") { started = true; seek(Math.max(0, lastT - BAR)); } });
+
+    window.seek = seek; window.renderAt = seek; window.DURATION = DUR;
+    window.ready = (async () => {
+      const all = CARDS.map((c) => [c.lab, c.title, c.sub, c.big || "", ...(c.code || [])].join("")).join("") + SECTIONS.map((s) => s[0]).join("") + '"레몬에이드"0123456789oz.i=TrueFalse';
+      try { await Promise.all([document.fonts.load(FJ(60), all), document.fonts.load(FG(40), all), document.fonts.load(FM(40), all)]); await document.fonts.ready; } catch (e) {}
+      const tq = qs.get("t");
+      seek(tq !== null ? parseFloat(tq) : B(17, 2));
+      if (tq !== null) started = true;
+    })();
+  </script>
+</body>
+</html>
