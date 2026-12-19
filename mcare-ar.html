@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MCareLab AR 음악친구</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    :root { --vio: #7c3aed; --vio2: #a78bfa; --lav: #efe9ff; --ink: #2a1f4a; --org: #ff8f1c; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #e9e2ff; color: var(--ink); font-family: "Noto Sans KR", system-ui, sans-serif; }
+    #view { position: fixed; inset: 0; overflow: hidden; background: #1a1530; }
+    #cam, #gl { position: absolute; left: 0; top: 0; }
+    #cam { object-fit: fill; display: none; }
+    #gl { touch-action: none; }
+
+    /* top: brand + status */
+    .top { position: fixed; left: 0; right: 0; top: 0; padding: max(12px, env(safe-area-inset-top)) 14px 0; display: flex; align-items: center; gap: 10px; pointer-events: none; z-index: 5; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border-radius: 18px; background: rgba(255,255,255,0.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 6px 24px rgba(91,60,180,0.18); border: 1px solid rgba(255,255,255,0.8); }
+    .logo { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font: 900 24px/1 Jua, sans-serif; color: #fff; background: conic-gradient(from 200deg, #ff5fa2, #7c3aed, #3b82f6, #ff9a1f, #ff5fa2); }
+    .brand b { font: 400 21px/1 Jua, sans-serif; color: #241a52; display: block; }
+    .brand small { font: 700 11px/1.3 "Noto Sans KR"; color: #6b5fa0; }
+    .status { margin-left: auto; padding: 9px 14px; border-radius: 999px; font: 700 13px/1 "Noto Sans KR"; color: #fff; background: rgba(42,31,74,0.78); backdrop-filter: blur(10px); display: flex; align-items: center; gap: 8px; }
+    .status i { width: 9px; height: 9px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 0 0 rgba(251,191,36,0.7); animation: ping 1.4s infinite; }
+    .status.ok i { background: #34d399; animation: none; }
+    @keyframes ping { 70% { box-shadow: 0 0 0 9px rgba(251,191,36,0); } 100% { box-shadow: 0 0 0 0 rgba(251,191,36,0); } }
+
+    /* scan frame */
+    .scan { position: fixed; left: 50%; top: 46%; width: min(62vw, 300px); aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: none; z-index: 4; transition: opacity .35s, transform .35s; }
+    .scan.hide { opacity: 0; transform: translate(-50%, -50%) scale(1.15); }
+    .scan b { position: absolute; width: 22%; height: 22%; border: 5px solid #fff; filter: drop-shadow(0 0 6px rgba(124,58,237,0.8)); }
+    .scan b:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; border-radius: 22px 0 0 0; }
+    .scan b:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; border-radius: 0 22px 0 0; }
+    .scan b:nth-child(3) { right: 0; bottom: 0; border-left: 0; border-top: 0; border-radius: 0 0 22px 0; }
+    .scan b:nth-child(4) { left: 0; bottom: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 22px; }
+    .scan .line { position: absolute; left: 8%; right: 8%; height: 3px; border-radius: 3px; background: #c4b5fd; box-shadow: 0 0 14px 3px rgba(167,139,250,0.9); top: var(--sy, 10%); }
+    .scan p { position: absolute; left: 50%; top: calc(100% + 18px); transform: translateX(-50%); white-space: nowrap; margin: 0; padding: 9px 16px; border-radius: 999px; background: rgba(42,31,74,0.78); color: #fff; font: 700 14px/1 "Noto Sans KR"; }
+
+    .toast { position: fixed; left: 50%; top: 21%; transform: translate(-50%, -10px); padding: 12px 20px; border-radius: 999px; background: #fff; color: var(--vio); font: 400 20px/1 Jua, sans-serif; box-shadow: 0 10px 30px rgba(91,60,180,0.3); opacity: 0; transition: opacity .3s, transform .3s; pointer-events: none; z-index: 6; }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    /* bottom control panel (glass, like the reference sheet) */
+    .panel { position: fixed; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(96vw, 760px); padding: 10px 10px 8px; border-radius: 24px; background: rgba(255,255,255,0.74); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.85); box-shadow: 0 10px 36px rgba(91,60,180,0.22); z-index: 5; transition: opacity .35s, transform .35s; }
+    .panel.hide { opacity: 0; transform: translate(-50%, 20px); pointer-events: none; }
+    .row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 2px 6px; }
+    .row::-webkit-scrollbar { display: none; }
+    .lab { font: 900 11px/1 "Noto Sans KR"; color: #7c6bb8; margin: 2px 6px 6px; letter-spacing: .04em; display: flex; justify-content: space-between; }
+    .chip { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 999px; border: 0; cursor: pointer; background: #f1ecff; color: #3b2b78; font: 700 13px/1 "Noto Sans KR"; }
+    .chip span { font-size: 16px; }
+    .chip.on { background: var(--vio); color: #fff; box-shadow: 0 4px 14px rgba(124,58,237,0.45); }
+    .chip.auto.on { background: linear-gradient(90deg, #7c3aed, #ff8f1c); }
+
+    /* start sheet */
+    .start { position: fixed; inset: 0; z-index: 10; display: grid; place-items: end center; padding: 16px; background: linear-gradient(180deg, rgba(239,233,255,0) 30%, rgba(239,233,255,0.92) 70%); }
+    .start.hide { display: none; }
+    .sheet { width: min(100%, 520px); padding: 22px 20px 18px; border-radius: 28px; background: rgba(255,255,255,0.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 16px 50px rgba(91,60,180,0.28); text-align: center; margin-bottom: max(10px, env(safe-area-inset-bottom)); }
+    .sheet h1 { margin: 0 0 6px; font: 400 24px/1.2 Jua, sans-serif; color: #241a52; }
+    .sheet p { margin: 0 0 16px; font: 500 13px/1.6 "Noto Sans KR"; color: #5b4f8c; }
+    .btn { width: 100%; padding: 15px; border: 0; border-radius: 16px; font: 400 19px/1 Jua, sans-serif; cursor: pointer; margin-top: 8px; }
+    .btn.pri { background: var(--vio); color: #fff; box-shadow: 0 8px 22px rgba(124,58,237,0.4); }
+    .btn.sec { background: #fff3e4; color: #c25e00; }
+    .btn.ter { background: #f1ecff; color: #4c3a95; }
+    .err { color: #e11d48 !important; font-weight: 700 !important; }
+
+    .qrbox { position: fixed; inset: 0; z-index: 12; display: none; place-items: center; background: rgba(36,26,82,0.55); padding: 16px; }
+    .qrbox.show { display: grid; }
+    .qrcard { background: #fff; border-radius: 26px; padding: 20px; text-align: center; width: min(92vw, 380px); }
+    .qrcard canvas { width: 100%; image-rendering: pixelated; border-radius: 12px; }
+    .qrcard h2 { margin: 4px 0 8px; font: 400 22px/1.2 Jua; color: var(--vio); }
+    .qrcard p { margin: 10px 0 12px; font: 500 13px/1.6 "Noto Sans KR"; color: #5b4f8c; }
+    .brand small, .status { white-space: nowrap; }
+    @media (max-width: 480px) { .brand { padding: 6px 10px 6px 6px; } .brand small { display: none; } .logo { width: 32px; height: 32px; font-size: 20px; } .status { padding: 8px 11px; font-size: 12px; } }
+    body.noui .top, body.noui .panel, body.noui .start { display: none; }
+  </style>
+</head>
+<body>
+  <div id="view">
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="gl"></canvas>
+  </div>
+
+  <div class="top">
+    <div class="brand"><div class="logo">M</div><div><b>MCareLab</b><small>AR 음악친구 · 음악치료</small></div></div>
+    <div class="status" id="status"><i></i><span id="statusT">QR 찾는 중…</span></div>
+  </div>
+  <div class="scan" id="scan"><b></b><b></b><b></b><b></b><div class="line" id="sline"></div><p>QR 코드를 네모 안에 비춰 주세요</p></div>
+  <div class="toast" id="toast">♪ 찾았다! 음악친구 등장</div>
+
+  <div class="panel" id="panel">
+    <div class="lab"><span>상황별 모션</span><span id="motionName"></span></div>
+    <div class="row" id="motions"></div>
+    <div class="lab"><span>표정</span></div>
+    <div class="row" id="faces"></div>
+  </div>
+
+  <div class="start" id="start">
+    <div class="sheet">
+      <h1>QR을 비추면 음악친구가 나와요</h1>
+      <p>휴대폰 카메라로 QR 코드를 비추면, 그 위에 MCareLab 캐릭터가 나타나<br>음악 감상 · 연주 · 노래 · 휴식 · 함께하기를 보여 줍니다.</p>
+      <p class="err" id="err" hidden></p>
+      <button class="btn pri" id="goCam">📷 카메라로 시작</button>
+      <button class="btn sec" id="goDemo">▶ 데모 보기 (카메라 없이)</button>
+      <button class="btn ter" id="goQR">▦ 테스트용 QR 보기</button>
+    </div>
+  </div>
+  <div class="qrbox" id="qrbox"><div class="qrcard"><h2>테스트용 QR</h2><canvas id="qrc"></canvas><p>휴대폰으로 이 QR을 찍어 페이지를 연 뒤 ‘카메라로 시작’을 누르고, 다시 이 QR을 비춰 보세요. 아무 QR 코드나 인식됩니다.</p><button class="btn pri" id="qrClose">닫기</button></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    /*
+      MCareLab AR 음악친구 — the phone camera becomes an AR view: it waits on a QR code, and once one is seen
+      the 3D character pops out on top of it (standing on a QR lying on a table, or floating in front of one on a screen)
+      and plays music-therapy motions: 음악 감상 · 연주(리듬) · 노래하기 · 휴식·이완 · 함께하기, with 6 faces.
+      Pose: a homography from the QR's four corners gives its rotation and position in camera space.
+      Detection: BarcodeDetector when present, otherwise jsQR on a downscaled frame.
+        ?demo=1 camera-free demo · ?t=12 hold the demo at t (window.renderAt(t), window.ready) · ?ui=0 hide UI
+    */
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("ui") === "0") document.body.classList.add("noui");
+    const $ = (id) => document.getElementById(id);
+    const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const smooth = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+    function spring(x, w = 14, z = 0.42) { if (x <= 0) return 0; const wd = w * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + ((z * w) / wd) * Math.sin(wd * x)); }
+    const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+    // ---------- renderer ----------
+    const glc = $("gl"), video = $("cam");
+    const renderer = new THREE.WebGLRenderer({ canvas: glc, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.01, 200); scene.add(camera);
+    const camSpace = new THREE.Group(); camera.add(camSpace); // everything AR lives in camera space
+    scene.add(new THREE.HemisphereLight(0xf5efff, 0xffc890, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(2, 3, 4); camera.add(key);
+    const rim = new THREE.DirectionalLight(0xb79cff, 1.8); rim.position.set(-3, 2, -4); camera.add(rim);
+    const fill = new THREE.DirectionalLight(0xffe2c4, 0.8); fill.position.set(-2, -1, 3); camera.add(fill);
+
+    // ---------- canvas textures ----------
+    function ctex(w, h, draw) { const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
+    const noteTex = (glyph, col, glow) => ctex(256, 256, (g, w, h) => { g.font = "900 190px 'Noto Sans KR', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.shadowColor = glow; g.shadowBlur = 30; g.fillStyle = col; g.fillText(glyph, w / 2, h / 2 + 8); g.shadowBlur = 0; g.fillText(glyph, w / 2, h / 2 + 8); });
+    const T = {
+      note1: noteTex("♪", "#8b5cf6", "rgba(255,255,255,0.9)"), note2: noteTex("♫", "#a855f7", "rgba(255,255,255,0.9)"), noteW: noteTex("♫", "#ffffff", "rgba(196,150,255,1)"),
+      heart: ctex(256, 256, (g) => { g.shadowColor = "rgba(255,120,170,0.9)"; g.shadowBlur = 28; g.fillStyle = "#ff5c8a"; g.beginPath(); g.moveTo(128, 210); g.bezierCurveTo(20, 140, 30, 50, 90, 50); g.bezierCurveTo(115, 50, 128, 70, 128, 85); g.bezierCurveTo(128, 70, 141, 50, 166, 50); g.bezierCurveTo(226, 50, 236, 140, 128, 210); g.fill(); g.shadowBlur = 0; g.fillStyle = "rgba(255,255,255,0.55)"; g.beginPath(); g.ellipse(90, 85, 18, 11, -0.6, 0, 7); g.fill(); }),
+      z: ctex(256, 256, (g) => { g.font = "400 200px Jua, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 16; g.strokeStyle = "#fff"; g.strokeText("Z", 128, 136); g.fillStyle = "#7c3aed"; g.fillText("Z", 128, 136); }),
+      star: ctex(256, 256, (g) => { g.translate(128, 128); g.shadowColor = "rgba(255,220,120,1)"; g.shadowBlur = 24; g.fillStyle = "#ffd34d"; g.beginPath(); for (let i = 0; i < 8; i++) { const r = i % 2 ? 26 : 96, a = (i * Math.PI) / 4; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.fill(); }),
+      bang: ctex(256, 256, (g) => { g.strokeStyle = "#ff5a3c"; g.lineWidth = 22; g.lineCap = "round"; [[-0.5, 120], [0, 130], [0.5, 120]].forEach(([a, l]) => { g.beginPath(); g.moveTo(128 + Math.sin(a) * 40, 230 - Math.cos(a) * 40); g.lineTo(128 + Math.sin(a) * l * 1.5, 230 - Math.cos(a) * l * 1.5); g.stroke(); }); }),
+      glow: ctex(256, 256, (g) => { const gr = g.createRadialGradient(128, 128, 40, 128, 128, 128); gr.addColorStop(0, "rgba(196,170,255,0.0)"); gr.addColorStop(0.62, "rgba(196,170,255,0.55)"); gr.addColorStop(0.72, "rgba(255,255,255,0.9)"); gr.addColorStop(0.8, "rgba(196,170,255,0.4)"); gr.addColorStop(1, "rgba(196,170,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); }),
+      shadow: ctex(256, 256, (g) => { const gr = g.createRadialGradient(128, 128, 10, 128, 128, 128); gr.addColorStop(0, "rgba(60,30,110,0.5)"); gr.addColorStop(1, "rgba(60,30,110,0)"); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); }),
+      cupNote: ctex(256, 256, (g) => { g.fillStyle = "#8b5cf6"; g.beginPath(); g.arc(128, 128, 128, 0, 7); g.fill(); g.font = "900 170px 'Noto Sans KR', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff"; g.fillText("♫", 128, 138); }),
+    };
+
+    // ---------- the character, built from primitives (feet at y = 0, facing +z) ----------
+    const PM = (c, o = {}) => new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2, ...o });
+    function makeBuddy() {
+      const root = new THREE.Group(), mg = new THREE.Group(); root.add(mg); // root: placement · mg: motion
+      const bodyG = new THREE.Group(); mg.add(bodyG);
+      const Y0 = 0.86, SX = 1, SY = 0.86, SZ = 0.9;
+      const orange = PM(0xff8a12, { roughness: 0.38, sheen: 0.7, sheenColor: new THREE.Color(0xffd7a0), sheenRoughness: 0.5 });
+      const body = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), orange); body.scale.set(SX, SY, SZ); body.position.y = Y0; bodyG.add(body);
+      const head = new THREE.Group(); head.position.y = Y0; bodyG.add(head);
+      const Z = new THREE.Vector3(0, 0, 1);
+      const place = (m, x, y, out = 0, spin = 0) => {
+        const zz = SZ * Math.sqrt(Math.max(0, 1 - (x / SX) ** 2 - (y / SY) ** 2));
+        const n = new THREE.Vector3(x / SX ** 2, y / SY ** 2, zz / SZ ** 2).normalize();
+        m.position.set(x, y, zz).addScaledVector(n, out); m.quaternion.setFromUnitVectors(Z, n); if (spin) m.rotateZ(spin); head.add(m); return m;
+      };
+      const ink = PM(0x1d1433, { roughness: 0.2 }), white = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      // eyes (open)
+      const eyes = [-0.27, 0.27].map((x) => { const e = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), ink); e.scale.set(0.82, 1.25, 0.45); place(e, x, 0.13, 0.0); const hl = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 8), white); hl.position.set(0.03, 0.04, 0.09); e.add(hl); return e; });
+      // closed eyes: ∩ (laugh) and ∪ (calm)
+      const arc = (r, tube) => new THREE.TorusGeometry(r, tube, 10, 28, Math.PI);
+      const eyesUp = [-0.27, 0.27].map((x) => place(new THREE.Mesh(arc(0.085, 0.026), ink), x, 0.1, 0.02));
+      const eyesDn = [-0.27, 0.27].map((x) => place(new THREE.Mesh(arc(0.085, 0.026), ink), x, 0.15, 0.02, Math.PI));
+      // mouths
+      const smile = place(new THREE.Mesh(arc(0.12, 0.026), ink), 0, -0.09, 0.02, Math.PI);
+      const smallSmile = place(new THREE.Mesh(arc(0.07, 0.024), ink), 0, -0.08, 0.02, Math.PI);
+      const laugh = place(new THREE.Mesh(new THREE.CircleGeometry(0.13, 28, Math.PI, Math.PI), PM(0x3a1530, { side: THREE.DoubleSide })), 0, -0.05, 0.015);
+      const tongue = place(new THREE.Mesh(new THREE.CircleGeometry(0.07, 20, Math.PI, Math.PI), new THREE.MeshBasicMaterial({ color: 0xff6b7f, side: THREE.DoubleSide })), 0, -0.12, 0.02);
+      const ohMouth = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), PM(0x3a1530)); ohMouth.scale.set(0.9, 1.1, 0.35); place(ohMouth, 0, -0.12, 0.0);
+      // blush
+      const blushM = new THREE.MeshBasicMaterial({ color: 0xff6f8e, transparent: true, opacity: 0.55, depthWrite: false });
+      [-0.52, 0.52].forEach((x) => place(new THREE.Mesh(new THREE.CircleGeometry(0.12, 32), blushM), x, -0.04, 0.012));
+      // glowing note on the belly
+      const belly = place(new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), new THREE.MeshBasicMaterial({ map: T.noteW, transparent: true, depthWrite: false, toneMapped: false })), 0.16, -0.42, 0.02);
+      // sprout curl on top
+      const sprout = new THREE.Group(); sprout.position.set(0, 0.78, 0); head.add(sprout);
+      const curve = new THREE.CatmullRomCurve3([V(0, -0.05, 0), V(0.0, 0.2, 0), V(0.05, 0.42, 0), V(0.2, 0.58, 0), V(0.36, 0.56, 0), V(0.42, 0.44, 0)]);
+      sprout.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 60, 0.12, 20), orange));
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 14), orange); tip.position.copy(curve.getPoint(1)); sprout.add(tip);
+      // headphones
+      const vio = PM(0x7c3aed, { roughness: 0.3 }), vioL = PM(0x9b6bff, { roughness: 0.3 }), whiteP = PM(0xffffff, { roughness: 0.25 });
+      const band = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.075, 16, 80, Math.PI), vio); band.rotation.x = -0.12; head.add(band);
+      [-1, 1].forEach((sd) => {
+        const cup = new THREE.Group(); cup.position.set(sd * 1.0, -0.02, -0.02); head.add(cup);
+        cup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.26, 40).rotateZ(Math.PI / 2), vio));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.07, 16, 40).rotateY(Math.PI / 2), whiteP); ring.position.x = sd * 0.14; cup.add(ring);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 32).rotateZ(Math.PI / 2), vioL); cap.position.x = sd * 0.15; cup.add(cap);
+        if (sd < 0) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.19, 32), new THREE.MeshBasicMaterial({ map: T.cupNote })); d.rotation.y = -Math.PI / 2; d.position.x = -0.185; cup.add(d); }
+      });
+      // little arms (shown for playing and hugging)
+      const arms = [-1, 1].map((sd) => { const a = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), orange); a.scale.set(1, 0.8, 0.9); a.position.set(sd * 0.86, 0.42, 0.42); bodyG.add(a); return a; });
+      // tambourine
+      const tamb = new THREE.Group(); tamb.position.set(1.05, 0.5, 0.55); tamb.rotation.set(0.2, -0.5, 0.3); mg.add(tamb);
+      tamb.add(new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 12, 40), PM(0xf6b04a)));
+      const skin = new THREE.Mesh(new THREE.CircleGeometry(0.3, 32), PM(0xfff4dc, { side: THREE.DoubleSide })); tamb.add(skin);
+      for (let k = 0; k < 6; k++) { const j = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 16).rotateX(Math.PI / 2), PM(0xd9dde6, { metalness: 0.9, roughness: 0.2 })); const a = (k / 6) * Math.PI * 2; j.position.set(Math.cos(a) * 0.32, Math.sin(a) * 0.32, 0); tamb.add(j); }
+      // floating sprites
+      const spr = (tex, s) => { const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false })); m.scale.setScalar(s); mg.add(m); return m; };
+      const notes = Array.from({ length: 8 }, (_, i) => spr(i % 2 ? T.note2 : T.note1, 0.42));
+      const zs = Array.from({ length: 3 }, () => spr(T.z, 0.4));
+      const hearts = Array.from({ length: 4 }, () => spr(T.heart, 0.4));
+      const stars = Array.from({ length: 4 }, () => spr(T.star, 0.3));
+      const bang = spr(T.bang, 0.5); bang.position.set(0.95, 2.1, 0);
+      const bigHeart = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: T.heart, transparent: true, depthWrite: false, toneMapped: false })); bigHeart.position.set(0, 0.48, 0.98); mg.add(bigHeart);
+      // ground ring + soft shadow (not moved by the motion)
+      const glowDisc = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), new THREE.MeshBasicMaterial({ map: T.glow, transparent: true, depthWrite: false, toneMapped: false })); glowDisc.rotation.x = -Math.PI / 2; glowDisc.position.y = 0.01; root.add(glowDisc);
+      const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), new THREE.MeshBasicMaterial({ map: T.shadow, transparent: true, depthWrite: false })); shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; root.add(shadow);
+
+      const FACES = {
+        기본: { eyes: "open", mouth: smile },
+        웃음: { eyes: "up", mouth: laugh, tongue: true },
+        힐링: { eyes: "dn", mouth: smallSmile },
+        감동: { eyes: "dn", mouth: smile, stars: true },
+        집중: { eyes: "narrow", mouth: smallSmile },
+        신남: { eyes: "open", mouth: laugh, tongue: true, bang: true },
+        노래: { eyes: "dn", mouth: ohMouth },
+      };
+      function setFace(name, τ) {
+        const f = FACES[name] || FACES.기본;
+        const blink = f.eyes === "open" && ((τ % 3.3) > 3.15) ? 0.12 : 1;
+        eyes.forEach((e) => { e.visible = f.eyes === "open" || f.eyes === "narrow"; e.scale.set(0.82, (f.eyes === "narrow" ? 0.55 : 1.25) * blink, 0.45); });
+        eyesUp.forEach((e) => (e.visible = f.eyes === "up")); eyesDn.forEach((e) => (e.visible = f.eyes === "dn"));
+        [smile, smallSmile, laugh, ohMouth].forEach((m) => (m.visible = m === f.mouth)); tongue.visible = !!f.tongue;
+        return f;
+      }
+      // one frame of a motion; τ = seconds since the character appeared
+      function update(τ, motion, face, appearK, spin) {
+        const f = setFace(face, τ);
+        const beat = τ * (110 / 60);
+        let y = 0, sq = 1, rz = 0, rx = 0, ry = 0, sprZ = 0;
+        notes.forEach((n) => (n.visible = false)); zs.forEach((z) => (z.visible = false)); hearts.forEach((h) => (h.visible = false));
+        tamb.visible = false; bigHeart.visible = false; arms.forEach((a) => (a.visible = false)); belly.visible = true;
+        const floatNotes = (n, rad, speed, y0, from = null) => notes.slice(0, n).forEach((s, i) => { const p = (τ * speed + i / n) % 1; s.visible = true; const a = i * 2.4 + τ * 0.6; const o = from || V(Math.cos(a) * rad, 0, Math.sin(a) * rad * 0.5); s.position.set(o.x + (from ? Math.sin(τ * 2 + i) * 0.4 * p : 0), y0 + p * 1.3, o.z); s.material.opacity = Math.sin(p * Math.PI); s.scale.setScalar(0.3 + p * 0.2); });
+        if (motion === "listen") { rz = Math.sin(τ * 2.2) * 0.13; y = Math.abs(Math.sin(τ * 2.2)) * 0.04; rx = Math.sin(τ * 4.4) * 0.04; floatNotes(5, 1.25, 0.32, 1.2); sprZ = Math.sin(τ * 4.4) * 0.25; }
+        if (motion === "play") { const b = beat % 1; y = Math.sin(b * Math.PI) * 0.16; sq = 1 - 0.1 * Math.exp(-b * 8) * Math.cos(b * 20); tamb.visible = true; arms.forEach((a) => (a.visible = true)); tamb.rotation.z = 0.3 + Math.sin(beat * Math.PI * 2) * 0.35; tamb.position.y = 0.5 + Math.abs(Math.sin(beat * Math.PI)) * 0.15; ry = Math.sin(τ * 1.5) * 0.25; floatNotes(3, 1.3, 0.5, 1.4); sprZ = Math.sin(beat * Math.PI * 2) * 0.3; }
+        if (motion === "sing") { rx = -0.16 + Math.sin(τ * 3) * 0.05; y = 0.05 + Math.sin(τ * 3) * 0.04; sq = 1 + Math.sin(τ * 6) * 0.03; floatNotes(8, 0, 0.45, 1.0, V(0, 0, 0.9)); notes.forEach((n, i) => { n.position.x += Math.sin(i * 1.7) * 0.9 * ((τ * 0.45 + i / 8) % 1); }); sprZ = Math.sin(τ * 6) * 0.2; }
+        if (motion === "rest") { sq = 1 + Math.sin(τ * 1.6) * 0.035; rz = 0.16; y = 0; zs.forEach((z, i) => { const p = (τ * 0.33 + i / 3) % 1; z.visible = true; z.position.set(0.6 + p * 0.7, 1.75 + p * 0.9, 0.2); z.material.opacity = Math.sin(p * Math.PI); z.scale.setScalar(0.22 + p * 0.25); }); belly.visible = false; }
+        if (motion === "together") { const b = (τ * 1.4) % 1; y = Math.sin(b * Math.PI) * 0.12; sq = 1 - 0.08 * Math.exp(-b * 8) * Math.cos(b * 20); ry = Math.sin(τ * 1.4) * 0.3; arms.forEach((a) => (a.visible = true)); bigHeart.visible = true; bigHeart.scale.setScalar(1 + Math.sin(τ * 7) * 0.08); belly.visible = false;
+          hearts.forEach((h, i) => { const p = (τ * 0.4 + i / 4) % 1; h.visible = true; const a = i * 1.9; h.position.set(Math.cos(a) * 1.2, 1.0 + p * 1.4, Math.sin(a) * 0.5); h.material.opacity = Math.sin(p * Math.PI); h.scale.setScalar(0.22 + p * 0.18); }); }
+        if (motion === "idle") { y = Math.sin(τ * 2) * 0.03; sq = 1 + Math.sin(τ * 2) * 0.02; }
+        // face extras
+        stars.forEach((s, i) => { s.visible = !!f.stars || face === "신남"; const a = (i / 4) * Math.PI * 2 + 0.6; s.position.set(Math.cos(a) * 1.25, 1.2 + Math.sin(a) * 0.7, 0.3); s.scale.setScalar(0.18 + 0.12 * Math.abs(Math.sin(τ * 3 + i))); });
+        bang.visible = !!f.bang; bang.scale.setScalar(0.45 + 0.08 * Math.sin(τ * 10));
+        // appear: pop out of the ring with a spin
+        const k = appearK;
+        mg.scale.set(k / Math.sqrt(sq), k * sq, k / Math.sqrt(sq));
+        mg.position.y = y + (1 - Math.min(1, k)) * -0.4;
+        mg.rotation.set(rx, ry + (1 - clamp(k)) * Math.PI * 2 + spin, rz);
+        sprout.rotation.z = sprZ + Math.sin(τ * 3.1) * 0.08 - y * 0.8;
+        glowDisc.material.opacity = clamp(k) * (0.75 + 0.25 * Math.sin(τ * 3)); shadow.material.opacity = clamp(k) * 0.6; glowDisc.scale.setScalar(0.6 + 0.4 * clamp(k));
+      }
+      return { root, update };
+    }
+    function V(x, y, z) { return new THREE.Vector3(x, y, z); }
+    const buddy = makeBuddy(); camSpace.add(buddy.root); buddy.root.matrixAutoUpdate = false; buddy.root.visible = false;
+    // a glowing frame that locks onto the QR square
+    const qrFrame = new THREE.Group(); qrFrame.matrixAutoUpdate = false; camSpace.add(qrFrame);
+    { const m = new THREE.MeshBasicMaterial({ color: 0xc4b5fd, transparent: true, toneMapped: false, depthWrite: false }); [[0, 0.52, 1.08, 0.04], [0, -0.52, 1.08, 0.04], [0.52, 0, 0.04, 1.08], [-0.52, 0, 0.04, 1.08]].forEach(([x, y, w, h]) => { const b = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); b.position.set(x, y, 0.004); qrFrame.add(b); }); qrFrame.userData.mat = m; }
+
+    // ---------- pose: QR corners → camera-space matrix ----------
+    function solve8(A, b) { const n = 8; for (let i = 0; i < n; i++) { let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r; [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]]; const d = A[i][i] || 1e-9; for (let r = i + 1; r < n; r++) { const f = A[r][i] / d; for (let c = i; c < n; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; } } const x = new Array(n).fill(0); for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c]; x[i] = s / (A[i][i] || 1e-9); } return x; }
+    // pts: TL, TR, BR, BL in video pixels; returns the QR's matrix in three.js camera space (QR side = 1 unit)
+    function poseFromCorners(pts, vw, vh, f) {
+      const M = [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]], A = [], b = [];
+      pts.forEach((p, i) => { const x = (p.x - vw / 2) / f, y = (p.y - vh / 2) / f, [X, Y] = M[i]; A.push([X, Y, 1, 0, 0, 0, -x * X, -x * Y]); b.push(x); A.push([0, 0, 0, X, Y, 1, -y * X, -y * Y]); b.push(y); });
+      const h = solve8(A, b);
+      let c1 = V(h[0], h[3], h[6]), c2 = V(h[1], h[4], h[7]), c3 = V(h[2], h[5], 1);
+      const lam = 2 / (c1.length() + c2.length()); c1.multiplyScalar(lam); c2.multiplyScalar(lam); c3.multiplyScalar(lam);
+      if (c3.z < 0) { c1.negate(); c2.negate(); c3.negate(); }
+      const r1 = c1.clone().normalize(), r2 = c2.clone().addScaledVector(r1, -r1.dot(c2)).normalize(), r3 = r1.clone().cross(r2);
+      const cv = (v) => V(v.x, -v.y, -v.z); // OpenCV → three.js camera axes
+      return new THREE.Matrix4().makeBasis(cv(r1), cv(r2), cv(r3)).setPosition(cv(c3));
+    }
+    // where the character stands: on a QR lying flat, or floating upright in front of a QR that faces the camera
+    const tmpQ = new THREE.Quaternion(), tmpS = V(1, 1, 1);
+    function standFromQR(Mqr) {
+      const ex = V(0, 0, 0), ey = V(0, 0, 0), ez = V(0, 0, 0), t = V(0, 0, 0); Mqr.extractBasis(ex, ey, ez); t.setFromMatrixPosition(Mqr);
+      const toCam = t.clone().negate().normalize(), facing = ez.dot(toCam);
+      // table: up = QR normal, face the camera
+      let fwd = toCam.clone().addScaledVector(ez, -ez.dot(toCam)); if (fwd.lengthSq() < 1e-4) fwd = ey.clone().negate(); fwd.normalize();
+      const qa = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ez.clone().cross(fwd), ez, fwd));
+      const pa = t.clone();
+      // wall/screen: up = the QR's own up, face out of the QR, float a little in front of it
+      const qb = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ey.clone().cross(ez), ey, ez));
+      const pb = t.clone().addScaledVector(ey, -0.55).addScaledVector(ez, 0.35);
+      const w = smooth(0.8, 0.93, facing);
+      return { q: qa.slerp(qb, w), p: pa.lerp(pb, w), s: lerp(0.56, 0.5, w) };
+    }
+    const cur = { p: V(0, 0, -3), q: new THREE.Quaternion(), s: 0.7, ok: false }, curQR = { p: V(0, 0, -3), q: new THREE.Quaternion(), ok: false };
+    function applyPose(Mqr, dt, snap = false) {
+      const st = standFromQR(Mqr), a = snap || !cur.ok ? 1 : 1 - Math.exp(-dt * 14);
+      cur.p.lerp(st.p, a); cur.q.slerp(st.q, a); cur.s = lerp(cur.s, st.s, a); cur.ok = true;
+      buddy.root.matrix.compose(cur.p, cur.q, tmpS.setScalar(cur.s));
+      const p = V(0, 0, 0), q = new THREE.Quaternion(); Mqr.decompose(p, q, V(0, 0, 0));
+      curQR.p.lerp(p, a); curQR.q.slerp(q, a); curQR.ok = true; qrFrame.matrix.compose(curQR.p, curQR.q, tmpS.setScalar(1));
+    }
+
+    // ---------- motions, faces, UI ----------
+    const MOTIONS = [["auto", "✨", "자동"], ["listen", "🎧", "음악 감상"], ["play", "🪘", "연주(리듬)"], ["sing", "🎤", "노래하기"], ["rest", "💤", "휴식·이완"], ["together", "💜", "함께하기"]];
+    const FACE_LIST = [["기본", "🙂"], ["웃음", "😆"], ["힐링", "😌"], ["감동", "🥹"], ["집중", "🧐"], ["신남", "🤩"]];
+    const DEFAULT_FACE = { listen: "힐링", play: "웃음", sing: "노래", rest: "힐링", together: "감동", idle: "기본" };
+    const AUTO = ["listen", "play", "sing", "rest", "together"], AUTO_LEN = 6;
+    let pickMotion = "auto", pickFace = null, spinAt = -1;
+    $("motions").innerHTML = MOTIONS.map(([id, ic, l]) => `<button class="chip${id === "auto" ? " auto" : ""}" data-m="${id}"><span>${ic}</span>${l}</button>`).join("");
+    $("faces").innerHTML = FACE_LIST.map(([id, ic]) => `<button class="chip" data-f="${id}"><span>${ic}</span>${id}</button>`).join("") + `<button class="chip" data-spin="1"><span>🔄</span>360° 회전</button>`;
+    $("motions").addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (!b) return; pickMotion = b.dataset.m; pickFace = null; chime(660); });
+    $("faces").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.spin) { spinAt = clockNow(); chime(880); return; } pickFace = pickFace === b.dataset.f ? null : b.dataset.f; chime(990); });
+    function resolveMotion(τ) {
+      if (τ < 1.4) return "idle";
+      const m = pickMotion === "auto" ? AUTO[Math.floor((τ - 1.4) / AUTO_LEN) % AUTO.length] : pickMotion;
+      return m;
+    }
+    let lastUI = "";
+    function syncUI(motion, face, found) {
+      const key = motion + face + found + pickMotion + pickFace;
+      if (key === lastUI) return; lastUI = key;
+      document.querySelectorAll("[data-m]").forEach((b) => b.classList.toggle("on", b.dataset.m === pickMotion));
+      document.querySelectorAll("[data-f]").forEach((b) => b.classList.toggle("on", b.dataset.f === (pickFace || face)));
+      const nm = (MOTIONS.find((m) => m[0] === motion) || [0, "", "등장!"])[2];
+      $("motionName").textContent = found ? `지금: ${nm}` : "";
+      $("status").classList.toggle("ok", found); $("statusT").textContent = found ? "인식됨 · 등장!" : "QR 찾는 중…";
+      $("scan").classList.toggle("hide", found);
+    }
+    let toastT = 0; function toast() { const el = $("toast"); el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 1600); }
+
+    // tiny chime made in code (only after a tap)
+    let actx = null;
+    function chime(f = 784) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const t = actx.currentTime; [f, f * 1.5].forEach((fr, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = fr; g.gain.setValueAtTime(0.0001, t + i * 0.09); g.gain.linearRampToValueAtTime(0.12, t + i * 0.09 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.09 + 0.5); o.connect(g); g.connect(actx.destination); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.55); }); } catch (e) {} }
+
+    // ---------- layout: the GL canvas covers exactly the displayed camera image ----------
+    let VW = 1280, VH = 720, F = 1000, mode = "demo";
+    function layout() {
+      const ww = innerWidth, wh = innerHeight;
+      let dw = ww, dh = wh, left = 0, top = 0;
+      if (mode === "live" && video.videoWidth) { VW = video.videoWidth; VH = video.videoHeight; const s = Math.max(ww / VW, wh / VH); dw = VW * s; dh = VH * s; left = (ww - dw) / 2; top = (wh - dh) / 2; }
+      else { VW = ww; VH = wh; }
+      F = 0.8 * Math.max(VW, VH);
+      [glc, video].forEach((el) => { el.style.left = left + "px"; el.style.top = top + "px"; el.style.width = dw + "px"; el.style.height = dh + "px"; });
+      renderer.setSize(dw, dh, false);
+      camera.aspect = VW / VH; camera.fov = (2 * Math.atan(VH / 2 / F) * 180) / Math.PI; camera.updateProjectionMatrix();
+    }
+    addEventListener("resize", layout);
+
+    // ---------- demo world: a printed QR card on a table (also the poster when the camera is off) ----------
+    const demo = new THREE.Group(); scene.add(demo);
+    scene.background = null;
+    const table = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0xf3eeff, roughness: 0.9 })); table.rotation.x = -Math.PI / 2; demo.add(table);
+    const PAGE_URL = "https://winoz2017.github.io/webmotion/#/mcare-ar";
+    function qrCanvas(text, px, quiet = 4) {
+      const q = qrcode(0, "M"); q.addData(text); q.make(); const n = q.getModuleCount(), cell = Math.floor(px / (n + quiet * 2)), c = document.createElement("canvas"); c.width = c.height = cell * (n + quiet * 2);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.fillStyle = "#1d1433"; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect((k + quiet) * cell, (r + quiet) * cell, cell, cell); return { c, n, cell, quiet };
+    }
+    const cardTex = ctex(512, 660, (g) => {
+      g.fillStyle = "#fff"; g.beginPath(); g.roundRect(0, 0, 512, 660, 40); g.fill();
+      const { c, n, cell, quiet } = qrCanvas(PAGE_URL, 700, 0); g.imageSmoothingEnabled = false; g.drawImage(c, 56, 40, 400, 400);
+      g.fillStyle = "#7c3aed"; g.font = "400 54px Jua, sans-serif"; g.textAlign = "center"; g.fillText("MCareLab", 256, 530); g.fillStyle = "#8a7cc0"; g.font = "700 26px 'Noto Sans KR'"; g.fillText("AR 음악친구 · QR을 비춰 주세요", 256, 584);
+    });
+    const card = new THREE.Mesh(new THREE.PlaneGeometry(1.28, 1.65), new THREE.MeshStandardMaterial({ map: cardTex, roughness: 0.6 })); card.rotation.x = -Math.PI / 2; card.position.set(0, 0.003, 0.225); demo.add(card);
+    const cardShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.0), new THREE.MeshBasicMaterial({ map: T.shadow, transparent: true, opacity: 0.35, depthWrite: false })); cardShadow.rotation.x = -Math.PI / 2; cardShadow.position.set(0.04, 0.001, 0.26); demo.add(cardShadow);
+    const qrWorld = new THREE.Matrix4().makeBasis(V(1, 0, 0), V(0, 0, -1), V(0, 1, 0)).setPosition(0, 0.004, 0);
+
+    // ---------- clocks & state ----------
+    let hold = null, demoStart = performance.now() / 1000;
+    const clockNow = () => (hold !== null ? hold : mode === "demo" ? performance.now() / 1000 - demoStart : performance.now() / 1000);
+    const live = { foundAt: -1, lastSeen: -99, lostAt: -1, state: "scanning", target: null };
+
+    function frameAt(now, dt) {
+      let found, τ, appearK, Mqr = null;
+      if (mode === "demo") {
+        const t = now % 40, a = 0.45 * Math.sin(t * 0.22) - 0.15;
+        camera.position.set(Math.sin(a) * 3.3, 2.5 + Math.sin(t * 0.31) * 0.25, Math.cos(a) * 3.3); camera.lookAt(0, 0.55, 0); camera.updateMatrixWorld(true);
+        Mqr = camera.matrixWorldInverse.clone().multiply(qrWorld);
+        scene.background = new THREE.Color(0xe9e2ff); demo.visible = true;
+        found = t >= 1.6; τ = t - 1.6; appearK = spring(τ, 9, 0.45);
+        if (found && !frameAt.toasted) { frameAt.toasted = true; if (hold === null) toast(); } if (!found) frameAt.toasted = false;
+        applyPose(Mqr, dt, true);
+      } else {
+        camera.position.set(0, 0, 0); camera.quaternion.identity(); camera.updateMatrixWorld(true); scene.background = null; demo.visible = false;
+        const L = live;
+        if (L.state === "found" && now - L.lastSeen > 1.1) { L.state = "lost"; L.lostAt = now; }
+        if (L.state === "lost" && now - L.lostAt > 0.5) { L.state = "scanning"; cur.ok = false; curQR.ok = false; }
+        if (L.target) applyPose(L.target, dt);
+        found = L.state === "found" || L.state === "lost"; τ = now - L.foundAt;
+        appearK = L.state === "lost" ? spring(τ, 9, 0.45) * (1 - smooth(0, 0.5, now - L.lostAt)) : spring(τ, 9, 0.45);
+      }
+      buddy.root.visible = found && appearK > 0.01;
+      const motion = found ? resolveMotion(τ) : "idle", face = pickFace || DEFAULT_FACE[motion] || "기본";
+      const spin = spinAt >= 0 ? Math.PI * 2 * smooth(0, 1.6, now - spinAt) : 0;
+      if (found) buddy.update(τ, motion, face, appearK, spin);
+      // the lock frame flashes when the QR is first caught, then rests faint
+      const qk = found ? 1 - smooth(0.2, 1.0, τ) * 0.75 : 0; qrFrame.visible = found && curQR.ok; qrFrame.userData.mat.opacity = qk; qrFrame.scale.setScalar(1);
+      syncUI(motion, face, found);
+      $("sline").style.setProperty("--sy", `${10 + 80 * (0.5 + 0.5 * Math.sin(now * 2.4))}%`);
+      renderer.render(scene, camera);
+    }
+
+    // ---------- live camera + QR detection ----------
+    let bd = null; try { if ("BarcodeDetector" in window) bd = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { bd = null; }
+    const dc = document.createElement("canvas"), dg = dc.getContext("2d", { willReadFrequently: true });
+    async function detectOnce() {
+      if (!video.videoWidth) return null;
+      if (bd) { try { const r = await bd.detect(video); if (r.length && r[0].cornerPoints && r[0].cornerPoints.length === 4) return r[0].cornerPoints; } catch (e) { bd = null; } }
+      if (typeof jsQR !== "function") return null;
+      const k = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight)), w = Math.round(video.videoWidth * k), h = Math.round(video.videoHeight * k);
+      dc.width = w; dc.height = h; dg.drawImage(video, 0, 0, w, h);
+      const code = jsQR(dg.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
+      if (!code) return null; const L = code.location; return [L.topLeftCorner, L.topRightCorner, L.bottomRightCorner, L.bottomLeftCorner].map((p) => ({ x: p.x / k, y: p.y / k }));
+    }
+    async function detectLoop() {
+      if (mode !== "live") return;
+      const t0 = performance.now();
+      try { const pts = await detectOnce(); if (pts) onDetect(pts); } catch (e) {}
+      setTimeout(detectLoop, Math.max(15, 70 - (performance.now() - t0)));
+    }
+    function onDetect(pts) {
+      const now = performance.now() / 1000, L = live;
+      L.target = poseFromCorners(pts, VW, VH, F); L.lastSeen = now;
+      if (L.state === "scanning") { L.state = "found"; L.foundAt = now; toast(); chime(784); try { navigator.vibrate && navigator.vibrate(40); } catch (e) {} }
+      else if (L.state === "lost") { L.state = "found"; }
+    }
+    async function startCamera() {
+      $("err").hidden = true;
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("이 브라우저에서는 카메라를 쓸 수 없어요. (https 주소에서 열어 주세요)");
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+        video.srcObject = stream; await video.play();
+        await new Promise((r) => (video.videoWidth ? r() : video.addEventListener("loadedmetadata", r, { once: true })));
+        mode = "live"; hold = null; video.style.display = "block"; $("start").classList.add("hide");
+        cur.ok = false; curQR.ok = false; live.state = "scanning"; live.target = null; lastUI = "";
+        layout(); chime(523); detectLoop();
+      } catch (e) {
+        const el = $("err"); el.hidden = false; el.textContent = (e && e.name === "NotAllowedError") ? "카메라 권한이 거부되었어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요." : (e.message || "카메라를 열 수 없어요.") + " 아래 ‘데모 보기’로 먼저 확인해 보세요.";
+      }
+    }
+    $("goCam").onclick = startCamera;
+    $("goDemo").onclick = () => { mode = "demo"; hold = null; demoStart = performance.now() / 1000; $("start").classList.add("hide"); lastUI = ""; layout(); chime(659); };
+    $("goQR").onclick = () => { const { c } = qrCanvas(location.href.split("?")[0], 600); const out = $("qrc"); out.width = c.width; out.height = c.height; out.getContext("2d").drawImage(c, 0, 0); $("qrbox").classList.add("show"); };
+    $("qrClose").onclick = () => $("qrbox").classList.remove("show");
+
+    // ---------- loop ----------
+    let lastNow = clockNow();
+    function loop() { const now = clockNow(), dt = Math.min(0.1, Math.max(0, now - lastNow)); lastNow = now; frameAt(now, dt || 1 / 60); requestAnimationFrame(loop); }
+    window.renderAt = (t) => { mode = "demo"; hold = t; video.style.display = "none"; layout(); frameAt(t, 1 / 60); };
+    window.ready = (async () => {
+      try { await Promise.all([document.fonts.load("400 40px Jua", "MCareLabZAR음악친구QR을비춰주세요"), document.fonts.load("700 20px 'Noto Sans KR'", "AR 음악친구 · QR을 비춰 주세요")]); } catch (e) {}
+      layout();
+      const tq = qs.get("t");
+      if (tq !== null) { $("start").classList.add("hide"); window.renderAt(parseFloat(tq)); return; }
+      if (qs.get("demo") === "1") $("start").classList.add("hide");
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
